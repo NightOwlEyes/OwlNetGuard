@@ -122,14 +122,8 @@ object PreferencesManager {
         syncIsolation(context)
     }
 
-    // Compatibility aliases so VPN & Bubble state are always 100% locked together
+    // Compatibility alias so VPN state is always locked to Popup state
     fun isVpnEnabled(context: Context): Boolean = isPopupEnabled(context)
-
-    fun setVpnEnabled(context: Context, enabled: Boolean) = setPopupEnabled(context, enabled)
-
-    fun isBubbleOverlayEnabled(context: Context): Boolean = isPopupEnabled(context)
-
-    fun setBubbleOverlayEnabled(context: Context, enabled: Boolean) = setPopupEnabled(context, enabled)
 
     // --- 2. Isolation Sub-State (Controlled by Floating Bubble) ---
 

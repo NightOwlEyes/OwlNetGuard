@@ -71,6 +71,10 @@ class DraggableBubbleContainer @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(longPressRunnable)
+                if (isLongPressed) {
+                    isLongPressed = false
+                    return true
+                }
                 if (isDragging) {
                     isDragging = false
                     dragListener?.onDragEnd()

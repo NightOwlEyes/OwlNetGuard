@@ -65,10 +65,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val fromTile = intent?.getBooleanExtra(EXTRA_ENABLE_POPUP_FROM_TILE, false) == true
-        val reqVpn = intent?.getBooleanExtra(EXTRA_REQUEST_VPN_PERMISSION, false) == true
-
-        if (fromTile || reqVpn) {
+        if (intent?.getBooleanExtra(EXTRA_ENABLE_POPUP_FROM_TILE, false) == true) {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(
                     this,
@@ -124,7 +121,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_REQUEST_VPN_PERMISSION = "REQUEST_VPN_PERMISSION"
         const val EXTRA_ENABLE_POPUP_FROM_TILE = "ENABLE_POPUP_FROM_TILE"
         const val GITHUB_REPO_URL = "https://github.com/NightOwlEyes/OwlNetGuard"
         const val GITHUB_RELEASES_URL = "https://github.com/NightOwlEyes/OwlNetGuard/releases"

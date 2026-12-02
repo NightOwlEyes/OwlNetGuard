@@ -298,9 +298,10 @@ data class AvailableUpdateInfo(
  * Chỉ trả về AvailableUpdateInfo nếu có phiên bản mới hơn CURRENT_APP_VERSION.
  */
 suspend fun fetchAvailableUpdate(): AvailableUpdateInfo? = withContext(Dispatchers.IO) {
+    var conn: HttpURLConnection? = null
     try {
         val url = URL(MainActivity.GITHUB_LATEST_API)
-        val conn = (url.openConnection() as HttpURLConnection).apply {
+        conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("Accept", "application/vnd.github+json")
             connectTimeout = 5000
@@ -322,6 +323,8 @@ suspend fun fetchAvailableUpdate(): AvailableUpdateInfo? = withContext(Dispatche
         }
     } catch (_: Exception) {
         null
+    } finally {
+        conn?.disconnect()
     }
 }
 
@@ -388,9 +391,10 @@ fun CheckUpdateDialog(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
             try {
                 val url = URL(MainActivity.GITHUB_LATEST_API)
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github+json")
                     connectTimeout = 6000
@@ -433,6 +437,7 @@ fun CheckUpdateDialog(
                 statusTitle = "Lỗi kết nối kiểm tra cập nhật"
                 statusMessage = "Không thể kiểm tra bản phát hành mới từ GitHub (${e.localizedMessage ?: "Mất kết nối mạng"})."
             } finally {
+                conn?.disconnect()
                 isChecking = false
             }
         }

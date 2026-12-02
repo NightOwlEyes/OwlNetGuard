@@ -382,7 +382,7 @@ class LocalVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        PreferencesManager.setVpnEnabled(this, false)
+        PreferencesManager.setPopupEnabled(this, false)
         stopVpnInternal()
         super.onRevoke()
     }

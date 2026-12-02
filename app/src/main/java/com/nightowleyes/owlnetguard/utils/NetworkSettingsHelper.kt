@@ -88,7 +88,7 @@ object NetworkSettingsHelper {
                 appCtx,
                 receiver,
                 filter,
-                ContextCompat.RECEIVER_EXPORTED
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -241,75 +241,5 @@ object NetworkSettingsHelper {
             isCellularConnected = cellConnected,
             isAirplaneModeOn = airplaneModeOn
         )
-    }
-
-    /**
-     * Opens official Android Wi-Fi panel or settings overlay (100% Play Store compliant).
-     */
-    fun openWifiPanel(context: Context) {
-        val appCtx = context.applicationContext
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val panelIntent = Intent(Settings.Panel.ACTION_WIFI).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                appCtx.startActivity(panelIntent)
-            } else {
-                val intent = Intent(Settings.ACTION_WIFI_SETTINGS).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                appCtx.startActivity(intent)
-            }
-        } catch (_: Exception) {
-            openGeneralWirelessSettings(appCtx)
-        }
-    }
-
-    /**
-     * Opens official Android Internet Connectivity panel (Wi-Fi + Mobile Data combined bottom sheet).
-     */
-    fun openDataPanel(context: Context) {
-        val appCtx = context.applicationContext
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val panelIntent = Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                appCtx.startActivity(panelIntent)
-            } else {
-                val intent = Intent(Settings.ACTION_DATA_ROAMING_SETTINGS).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                appCtx.startActivity(intent)
-            }
-        } catch (_: Exception) {
-            openGeneralWirelessSettings(appCtx)
-        }
-    }
-
-    /**
-     * Opens official Android Airplane mode settings.
-     */
-    fun openAirplaneSettings(context: Context) {
-        val appCtx = context.applicationContext
-        try {
-            val intent = Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            appCtx.startActivity(intent)
-        } catch (_: Exception) {
-            openGeneralWirelessSettings(appCtx)
-        }
-    }
-
-    private fun openGeneralWirelessSettings(context: Context) {
-        try {
-            val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(context, "Không thể mở cài đặt mạng: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
     }
 }

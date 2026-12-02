@@ -4,15 +4,10 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.net.ConnectivityManager
-import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -44,16 +39,7 @@ class BubbleService : Service() {
     private var windowManager: WindowManager? = null
     private val handler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-
-    private val networkChangeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (context != null) {
-                NetworkSettingsHelper.updateStatus(context)
-                val netStatus = NetworkSettingsHelper.status.value
-                checkNetworkReconnect(netStatus)
-            }
-        }
-    }
+    private var disruptFinishRunnable: Runnable? = null
 
     private var rootContainer: DraggableBubbleContainer? = null
 
@@ -120,10 +106,6 @@ class BubbleService : Service() {
         override fun run() {
             try {
                 if (shouldShowBubble(this@BubbleService)) {
-                    NetworkSettingsHelper.updateStatus(this@BubbleService)
-                    val net = NetworkSettingsHelper.status.value
-                    checkNetworkReconnect(net)
-
                     val mode = PreferencesManager.getIsolationMode(this@BubbleService)
                     val bubblePackages = PreferencesManager.getBubblePackages(this@BubbleService)
                     val activeApps = PreferencesManager.getActivePackages(this@BubbleService)
@@ -192,31 +174,14 @@ class BubbleService : Service() {
             setupQuickBall()
             updateQuickBallState()
 
-            try {
-                val filter = IntentFilter().apply {
-                    addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
-                    addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
-                    addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
-                    @Suppress("DEPRECATION")
-                    addAction(ConnectivityManager.CONNECTIVITY_ACTION)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    registerReceiver(networkChangeReceiver, filter, RECEIVER_EXPORTED)
-                } else {
-                    registerReceiver(networkChangeReceiver, filter)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-
             serviceScope.launch {
                 PreferencesManager.stateVersion.collect {
                     updateQuickBallState()
                 }
             }
 
-            val initNet = NetworkSettingsHelper.status.value
-            wasFullyOffline = isAllNetworkOff(initNet)
+            NetworkSettingsHelper.updateStatus(this)
+            wasFullyOffline = isAllNetworkOff(NetworkSettingsHelper.status.value)
 
             serviceScope.launch {
                 NetworkSettingsHelper.status.collect { netStatus ->
@@ -602,7 +567,13 @@ class BubbleService : Service() {
         PreferencesManager.setDisruptingNetwork(this, true)
 
         // Step 2: After brief disruption window, bring app(s) back into tunnel (& auto-unisolate if enabled)
-        handler.postDelayed({
+        disruptFinishRunnable?.let { handler.removeCallbacks(it) }
+        val finishTask = Runnable {
+            disruptFinishRunnable = null
+            if (!shouldShowBubble(this@BubbleService)) {
+                PreferencesManager.setDisruptingNetwork(this@BubbleService, false)
+                return@Runnable
+            }
             try {
                 val autoUnisolate = PreferencesManager.isAutoUnisolateOnReconnect(this@BubbleService)
                 var didUnisolate = false
@@ -639,7 +610,9 @@ class BubbleService : Service() {
                 imgCollapsedOwl?.animate()?.alpha(1.0f)?.scaleX(1.0f)?.scaleY(1.0f)?.setDuration(150L)?.start()
                 updateQuickBallState()
             }
-        }, 650L)
+        }
+        disruptFinishRunnable = finishTask
+        handler.postDelayed(finishTask, 650L)
     }
 
     private fun handleAutoUnisolate(reasonSuffix: String) {
@@ -793,6 +766,8 @@ class BubbleService : Service() {
     private fun removeQuickBall() {
         handler.removeCallbacks(idleFadeRunnable)
         handler.removeCallbacks(foregroundStateWatcher)
+        disruptFinishRunnable?.let { handler.removeCallbacks(it) }
+        disruptFinishRunnable = null
         val view = rootContainer
         if (isAdded && view != null) {
             try {
@@ -805,12 +780,10 @@ class BubbleService : Service() {
 
     override fun onDestroy() {
         serviceScope.cancel()
-        try {
-            unregisterReceiver(networkChangeReceiver)
-        } catch (_: Exception) {
-        }
         handler.removeCallbacks(foregroundStateWatcher)
         handler.removeCallbacks(idleFadeRunnable)
+        disruptFinishRunnable?.let { handler.removeCallbacks(it) }
+        disruptFinishRunnable = null
         removeQuickBall()
         super.onDestroy()
     }

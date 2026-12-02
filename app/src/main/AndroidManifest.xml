@@ -92,8 +92,6 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.nightowleyes.owlnetguard.ACTION_STOP_SERVICE" />
-                <action android:name="com.nightowleyes.owlnetguard.ACTION_TOGGLE_ISOLATE" />
-                <action android:name="com.nightowleyes.owlnetguard.ACTION_TOGGLE_BUBBLE_VISIBILITY" />
             </intent-filter>
         </receiver>
 

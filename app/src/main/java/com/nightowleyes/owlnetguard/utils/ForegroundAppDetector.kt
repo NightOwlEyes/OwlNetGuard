@@ -64,56 +64,8 @@ object ForegroundAppDetector {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
                 ?: return lastKnownForegroundPackage?.takeIf { !isTransientOverlayOrSystemOrExcluded(context, it) }
             val now = System.currentTimeMillis()
-            // First check recent 3 minutes
-            var events = usm.queryEvents(now - 180_000L, now)
-            val event = UsageEvents.Event()
-            var latestPkg: String? = null
-            var latestTime = 0L
-
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                    val pkg = event.packageName
-                    val cls = event.className ?: ""
-                    val isSettingsPanel = pkg?.contains("settings", ignoreCase = true) == true &&
-                        cls.contains("panel", ignoreCase = true)
-                    val isExcludedOrTransient = isTransientOverlayOrSystemOrExcluded(context, pkg)
-                    if (!pkg.isNullOrBlank() &&
-                        !isExcludedOrTransient &&
-                        !isSettingsPanel &&
-                        event.timeStamp >= latestTime
-                    ) {
-                        latestTime = event.timeStamp
-                        latestPkg = pkg
-                    }
-                }
-            }
-
-            if (latestPkg != null) {
-                lastKnownForegroundPackage = latestPkg
-                return latestPkg
-            }
-
-            // Fallback: wider range 15 minutes
-            events = usm.queryEvents(now - 900_000L, now)
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                    val pkg = event.packageName
-                    val cls = event.className ?: ""
-                    val isSettingsPanel = pkg?.contains("settings", ignoreCase = true) == true &&
-                        cls.contains("panel", ignoreCase = true)
-                    val isExcludedOrTransient = isTransientOverlayOrSystemOrExcluded(context, pkg)
-                    if (!pkg.isNullOrBlank() &&
-                        !isExcludedOrTransient &&
-                        !isSettingsPanel &&
-                        event.timeStamp >= latestTime
-                    ) {
-                        latestTime = event.timeStamp
-                        latestPkg = pkg
-                    }
-                }
-            }
+            val latestPkg = findLatestResumedPackage(context, usm, now - 180_000L, now)
+                ?: findLatestResumedPackage(context, usm, now - 900_000L, now)
 
             if (latestPkg != null) {
                 lastKnownForegroundPackage = latestPkg
@@ -136,6 +88,37 @@ object ForegroundAppDetector {
         } catch (_: Exception) {
             lastKnownForegroundPackage?.takeIf { !isTransientOverlayOrSystemOrExcluded(context, it) }
         }
+    }
+
+    private fun findLatestResumedPackage(
+        context: Context,
+        usm: UsageStatsManager,
+        fromTime: Long,
+        toTime: Long
+    ): String? {
+        val events = usm.queryEvents(fromTime, toTime)
+        val event = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTime = 0L
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
+                val pkg = event.packageName
+                val cls = event.className ?: ""
+                val isSettingsPanel = pkg?.contains("settings", ignoreCase = true) == true &&
+                    cls.contains("panel", ignoreCase = true)
+                if (!pkg.isNullOrBlank() &&
+                    !isTransientOverlayOrSystemOrExcluded(context, pkg) &&
+                    !isSettingsPanel &&
+                    event.timeStamp >= latestTime
+                ) {
+                    latestTime = event.timeStamp
+                    latestPkg = pkg
+                }
+            }
+        }
+        return latestPkg
     }
 
     fun isHomeLauncher(context: Context, packageName: String?): Boolean {
@@ -183,39 +166,5 @@ object ForegroundAppDetector {
         } catch (_: Exception) {}
 
         return false
-    }
-
-    /**
-     * Retrieves the most recently resumed user app (ignoring settings, system UI, and launchers)
-     * optionally filtered by a set of target candidates (e.g. active isolated packages).
-     */
-    fun getLastUserForegroundPackage(context: Context, targetSet: Set<String>? = null): String? {
-        if (!hasUsageStatsPermission(context)) return null
-        return try {
-            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
-            val now = System.currentTimeMillis()
-            val events = usm.queryEvents(now - 180_000L, now)
-            val event = UsageEvents.Event()
-            var latestTargetPkg: String? = null
-            var latestTargetTime = 0L
-
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                    val pkg = event.packageName
-                    if (!pkg.isNullOrBlank() && !isSystemOrSettingsOrLauncher(context, pkg)) {
-                        if (targetSet == null || targetSet.contains(pkg)) {
-                            if (event.timeStamp >= latestTargetTime) {
-                                latestTargetTime = event.timeStamp
-                                latestTargetPkg = pkg
-                            }
-                        }
-                    }
-                }
-            }
-            latestTargetPkg
-        } catch (_: Exception) {
-            null
-        }
     }
 }
