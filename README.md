@@ -1,4 +1,4 @@
-# OwlNetGuard 🦉🛡️
+# OwlNetGuard
 
 <p align="center">
   <img src="docs/logo.png" alt="OwlNetGuard Logo" width="160" />
@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/NightOwlEyes/OwlNetGuard/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v1.3-8A2BE2?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.3" />
+    <img src="https://img.shields.io/badge/Release-v1.4-8A2BE2?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.4" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-blueviolet?style=for-the-badge&logo=android" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Play_Protect-100%25_Compliant-success?style=for-the-badge&logo=googleplay" alt="Play Protect Safe" />
@@ -38,20 +38,20 @@
 
 ---
 
-## ✨ Tính năng nổi bật
+## Tính năng nổi bật
 
-* 🔮 **Phím nổi thông minh (HUD Quick Ball) đồng bộ 1-1 với VPN nền**:
+* **Phím nổi thông minh (HUD Quick Ball) đồng bộ 1-1 với VPN nền**:
   * **Nút Cách ly (`🦉`)**: Ngắt hoặc mở lại kết nối mạng cho ứng dụng mục tiêu ngay trên màn hình. Tích hợp **cơ chế nhấn 2 lần để hủy cách ly** (chạm lần 1 cảnh báo, chạm lần 2 trong 2.5s mới xác nhận) giúp tránh bấm nhầm.
   * **Nút Làm gián đoạn mạng (`⚡`)**: Chủ động đưa ứng dụng ra khỏi đường hầm VPN trong chốc lát rồi đưa lại vào đường hầm, giúp kích thích ứng dụng báo mất kết nối tức thì mà không cần thao tác bật/tắt Wi-Fi hay Dữ liệu di động thủ công.
   * **Chỉ báo trạng thái trực quan**: Biểu tượng Cú tự đổi sang **Đỏ thẫm phát sáng** khi đang cách ly và **Tím** khi tạm dừng; tự ẩn nút thu gọn khi chỉ chọn 1 nút hiển thị; nhấn giữ để tắt Phím nổi & dừng VPN nhanh.
-* ⚡ **Bật/tắt nhanh từ thanh Cài đặt nhanh (Quick Settings Tile)**:
+* **Bật/tắt nhanh từ thanh Cài đặt nhanh (Quick Settings Tile)**:
   * Hỗ trợ ô bật/tắt nhanh **OwlNetGuard** trực tiếp trên thanh thông báo kéo xuống của Android (kèm thẻ đề xuất thêm nhanh ở đầu ứng dụng có thể ẩn đi).
-* 🔄 **Tự động hủy cách ly thông minh**:
+* **Tự động hủy cách ly thông minh**:
   * Tự động mở lại mạng cho ứng dụng ngay khi bật lại Wi-Fi / Dữ liệu di động hoặc ngay sau khi bấm **Làm gián đoạn mạng (`⚡`)**.
-* 🎯 **Hai phạm vi cách ly linh hoạt**:
+* **Hai phạm vi cách ly linh hoạt**:
   * **Tất cả app đã chọn**: Điều khiển cách ly / gián đoạn đồng loạt toàn bộ danh sách ứng dụng đã chọn.
   * **Chỉ app đang mở (Foreground Mode)**: Tự động nhận diện và chỉ tác động lên ứng dụng đang mở trên màn hình; hỗ trợ **Ứng dụng ngoại lệ (Lớp phủ)** (Messenger, Zalo, Auto Click...) để không làm ngắt phiên cách ly khi có ứng dụng nổi mở đè.
-* 🔔 **Tự động kiểm tra cập nhật**:
+* **Tự động kiểm tra cập nhật**:
   * Tự động kiểm tra phiên bản mới trên GitHub Releases khi mở ứng dụng và thông báo gọn gàng khi có bản cập nhật mới.
 
 ---
@@ -68,7 +68,7 @@
 
 ---
 
-## 🚀 Tải về & Cài đặt
+## Tải về & Cài đặt
 
 1. Truy cập trang phát hành: [GitHub Releases - OwlNetGuard](https://github.com/NightOwlEyes/OwlNetGuard/releases/latest)
 2. Tải file **`app-release.apk`**.
@@ -77,7 +77,7 @@
 
 ---
 
-## 🔒 Minh bạch quyền truy cập (Permissions)
+## Minh bạch quyền truy cập (Permissions)
 
 OwlNetGuard tuyệt đối không yêu cầu các quyền nhạy cảm nguy hiểm:
 
