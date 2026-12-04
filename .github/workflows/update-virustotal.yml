@@ -1,0 +1,136 @@
+
+name: Update VirusTotal Report
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-report:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Download APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "app-release.apk"
+
+      - name: Calculate SHA256
+        id: hash
+        run: |
+          HASH=$(sha256sum app-release.apk | awk '{print $1}')
+          echo "sha256=$HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Query VirusTotal
+        id: vt
+        env:
+          VT_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+        run: |
+          RESPONSE=$(curl -sS \
+            -H "x-apikey: $VT_API_KEY" \
+            -w "\n%{http_code}" \
+            "https://www.virustotal.com/api/v3/files/$SHA256")
+
+          STATUS=$(echo "$RESPONSE" | tail -n 1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if [ "$STATUS" = "200" ]; then
+            STATS=$(echo "$BODY" | jq -c '.data.attributes.last_analysis_stats')
+            MALICIOUS=$(echo "$STATS" | jq -r '.malicious')
+            TOTAL=$(echo "$STATS" | jq '[.[]] | add')
+
+            echo "status=completed" >> "$GITHUB_OUTPUT"
+            echo "malicious=$MALICIOUS" >> "$GITHUB_OUTPUT"
+            echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
+
+          elif [ "$STATUS" = "404" ]; then
+            curl -sSf -X POST \
+              -H "x-apikey: $VT_API_KEY" \
+              -F "file=@app-release.apk" \
+              https://www.virustotal.com/api/v3/files \
+              -o vt-upload.json
+
+            echo "status=pending" >> "$GITHUB_OUTPUT"
+            echo "malicious=unknown" >> "$GITHUB_OUTPUT"
+            echo "total=unknown" >> "$GITHUB_OUTPUT"
+
+          else
+            echo "VirusTotal API error: $STATUS"
+            exit 1
+          fi
+
+      - name: Update README
+        env:
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+          STATUS: ${{ steps.vt.outputs.status }}
+          MALICIOUS: ${{ steps.vt.outputs.malicious }}
+          TOTAL: ${{ steps.vt.outputs.total }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          readme = Path("README.md")
+          content = readme.read_text(encoding="utf-8")
+
+          sha = os.environ["SHA256"]
+          status = os.environ["STATUS"]
+          malicious = os.environ["MALICIOUS"]
+          total = os.environ["TOTAL"]
+
+          if status == "completed":
+              result = (
+                  f"Clean ({total} engines)"
+                  if malicious == "0"
+                  else f"{malicious} detections ({total} engines)"
+              )
+          else:
+              result = "Analysis Pending"
+
+          block = "\n".join([
+              "<!-- VT-START -->",
+              f"* **SHA-256**: `{sha}`",
+              f"* **VirusTotal**: [{result}](https://www.virustotal.com/gui/file/{sha})",
+              "<!-- VT-END -->"
+          ])
+
+          start = "<!-- VT-START -->"
+          end = "<!-- VT-END -->"
+
+          if start in content and end in content:
+              before, rest = content.split(start, 1)
+              _, after = rest.split(end, 1)
+              content = before + block + after
+          else:
+              content += "\n\n" + block + "\n"
+
+          readme.write_text(content, encoding="utf-8")
+          PY
+
+      - name: Commit README
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add README.md
+
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: update VirusTotal report"
+            git push origin "HEAD:$DEFAULT_BRANCH"
+          fi
