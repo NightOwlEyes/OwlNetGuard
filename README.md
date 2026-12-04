@@ -5,18 +5,20 @@
 </p>
 
 <p align="center">
-  <strong>Phím nổi cô lập mạng tức thì & tường lửa Local VPN Sinkhole cho Android</strong>
+  <strong>Phím nổi cô lập mạng tức thì &amp; tường lửa Local VPN Sinkhole cho Android</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/NightOwlEyes/OwlNetGuard/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v1.4-8A2BE2?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.4" />
+    <img src="https://img.shields.io/github/v/release/NightOwlEyes/OwlNetGuard?style=for-the-badge&label=Release&color=8A2BE2&logo=github&logoColor=white" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-blueviolet?style=for-the-badge&logo=android" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Play_Protect-100%25_Compliant-success?style=for-the-badge&logo=googleplay" alt="Play Protect Safe" />
-  <a href="https://www.virustotal.com/gui/file/3b78bd52475ddcc6bf9405b7f45a6d545ee6171c73f0a3c31866ab992aa88927">
-    <img src="https://img.shields.io/badge/VirusTotal-Clean%20(0%2F71)-brightgreen?style=for-the-badge&logo=virustotal" alt="VirusTotal Clean" />
+  <!-- VT-BADGE-START -->
+  <a href="https://www.virustotal.com/gui/file/">
+    <img src="https://img.shields.io/badge/VirusTotal-Analysis_Pending-orange?style=for-the-badge&logo=virustotal&logoColor=white" alt="VirusTotal Report" />
   </a>
+  <!-- VT-BADGE-END -->
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge&logo=gnu" alt="GPL 3.0" />
   </a>
@@ -121,9 +123,15 @@ File APK sẽ nằm tại:
 
 ## 🛡️ Kiểm định an toàn & VirusTotal
 
-OwlNetGuard hoàn toàn sạch mã độc, đạt chuẩn an toàn 100%:
-* 🟢 **Báo cáo VirusTotal**: [Clean 100%](https://www.virustotal.com/gui/file/3b78bd52475ddcc6bf9405b7f45a6d545ee6171c73f0a3c31866ab992aa88927)
-* 🟢 **Google Play Protect**: Tuân thủ 100% tiêu chuẩn bảo mật của Android, hoạt động hoàn toàn cục bộ không thu thập dữ liệu người dùng.
+OwlNetGuard được thiết kế theo hướng hoạt động cục bộ, không thu thập dữ liệu người dùng.
+
+* 🟢 **Báo cáo VirusTotal:**
+
+<!-- VT-START -->
+SHA-256 và báo cáo sẽ được GitHub Actions cập nhật tự động.
+<!-- VT-END -->
+
+* 🟢 **Google Play Protect**: Hỗ trợ các cơ chế bảo vệ và kiểm tra ứng dụng của Android.
 
 ---
 
