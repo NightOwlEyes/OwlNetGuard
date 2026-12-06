@@ -131,19 +131,6 @@ object PreferencesManager {
         return isPopupEnabled(context) && prefs(context).getBoolean(KEY_ISOLATION_ACTIVE, true)
     }
 
-    fun setAppIsolationActive(context: Context, active: Boolean) {
-        if (!isPopupEnabled(context)) return
-        val currentMode = getIsolationMode(context)
-        if (currentMode == ISOLATION_MODE_ALL) {
-            setAllPackagesActive(context, active)
-        } else {
-            prefs(context).edit {
-                putBoolean(KEY_ISOLATION_ACTIVE, active)
-            }
-            syncIsolation(context)
-        }
-    }
-
     fun isBubbleIsolated(context: Context): Boolean = isAppIsolationActive(context)
 
     // --- 3. Floating Bubble HUD Buttons & Auto-Unisolate ---
