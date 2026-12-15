@@ -16,6 +16,15 @@ object ForegroundAppDetector {
     @Volatile
     private var lastKnownForegroundPackage: String? = null
 
+    @Volatile
+    private var lastPolledEventTime: Long = 0L
+
+    @Volatile
+    private var cachedHomeLauncherPkg: String? = null
+
+    @Volatile
+    private var cachedHomeLauncherAt: Long = 0L
+
     fun hasUsageStatsPermission(context: Context): Boolean {
         return try {
             val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
@@ -56,6 +65,13 @@ object ForegroundAppDetector {
         }
     }
 
+    internal fun computeIncrementalQueryStart(lastPolledTime: Long, now: Long): Long {
+        if (lastPolledTime <= 0L || lastPolledTime > now) {
+            return now - 180_000L
+        }
+        return (lastPolledTime - 1_500L).coerceAtLeast(now - 180_000L)
+    }
+
     fun getForegroundPackage(context: Context): String? {
         if (!hasUsageStatsPermission(context)) {
             return null
@@ -64,8 +80,20 @@ object ForegroundAppDetector {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
                 ?: return lastKnownForegroundPackage?.takeIf { !isTransientOverlayOrSystemOrExcluded(context, it) }
             val now = System.currentTimeMillis()
+            val prevPolled = lastPolledEventTime
+            if (lastKnownForegroundPackage != null && prevPolled in 1L..now) {
+                val startTime = computeIncrementalQueryStart(prevPolled, now)
+                val latestPkg = findLatestResumedPackage(context, usm, startTime, now)
+                lastPolledEventTime = now
+                if (latestPkg != null) {
+                    lastKnownForegroundPackage = latestPkg
+                }
+                return lastKnownForegroundPackage?.takeIf { !isTransientOverlayOrSystemOrExcluded(context, it) }
+            }
+
             val latestPkg = findLatestResumedPackage(context, usm, now - 180_000L, now)
                 ?: findLatestResumedPackage(context, usm, now - 900_000L, now)
+            lastPolledEventTime = now
 
             if (latestPkg != null) {
                 lastKnownForegroundPackage = latestPkg
@@ -124,14 +152,21 @@ object ForegroundAppDetector {
     fun isHomeLauncher(context: Context, packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return true
         if (packageName.contains("launcher", ignoreCase = true) || packageName.contains("quickstep", ignoreCase = true)) return true
-        try {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val resolveInfo = context.packageManager.resolveActivity(intent, 0)
-            if (resolveInfo?.activityInfo?.packageName == packageName) {
-                return true
+        val now = System.currentTimeMillis()
+        var homePkg = cachedHomeLauncherPkg
+        if (homePkg == null || now - cachedHomeLauncherAt > 60_000L) {
+            homePkg = try {
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {}
-        return false
+            if (homePkg != null) {
+                cachedHomeLauncherPkg = homePkg
+                cachedHomeLauncherAt = now
+            }
+        }
+        return homePkg == packageName
     }
 
     /**

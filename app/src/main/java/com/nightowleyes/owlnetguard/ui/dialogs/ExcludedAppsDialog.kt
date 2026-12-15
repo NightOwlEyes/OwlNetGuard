@@ -24,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -63,14 +64,15 @@ import com.nightowleyes.owlnetguard.ui.theme.SlateSurfaceHighlight
 import com.nightowleyes.owlnetguard.ui.theme.TextMuted
 import com.nightowleyes.owlnetguard.ui.theme.TextPrimary
 import com.nightowleyes.owlnetguard.ui.theme.TextSecondary
-import com.nightowleyes.owlnetguard.ui.utils.toImageBitmap
+import com.nightowleyes.owlnetguard.ui.utils.rememberAppIcon
 
 @Composable
 fun ExcludedAppsDialog(
     allApps: List<AppInfo>,
     excludedPackages: Set<String>,
     onToggleExcludedApp: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isLoading: Boolean = false
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -183,18 +185,26 @@ fun ExcludedAppsDialog(
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = SlateBorder)
 
-                // App List
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 6.dp)
-                ) {
+                if (isLoading && allApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = CyberCyan)
+                    }
+                } else {
+                    // App List
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 6.dp)
+                    ) {
                     items(filteredApps, key = { it.packageName }) { app ->
                         val isExcluded = excludedPackages.contains(app.packageName)
-                        val iconBitmap = remember(app.packageName, app.icon) {
-                            app.icon?.toImageBitmap(width = 80, height = 80)
-                        }
+                        val iconBitmap = rememberAppIcon(app.packageName, sizePx = 80)
 
                         Row(
                             modifier = Modifier
@@ -261,6 +271,7 @@ fun ExcludedAppsDialog(
                             )
                         }
                     }
+                }
                 }
             }
         }

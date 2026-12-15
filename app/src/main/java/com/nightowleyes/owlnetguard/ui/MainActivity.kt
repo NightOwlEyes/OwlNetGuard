@@ -17,6 +17,7 @@ import androidx.core.net.toUri
 import com.nightowleyes.owlnetguard.BuildConfig
 import com.nightowleyes.owlnetguard.data.PreferencesManager
 import com.nightowleyes.owlnetguard.ui.theme.OwlNetGuardTheme
+import com.nightowleyes.owlnetguard.ui.utils.AppIconCache
 import com.nightowleyes.owlnetguard.utils.NetworkSettingsHelper
 
 class MainActivity : ComponentActivity() {
@@ -105,6 +106,13 @@ class MainActivity : ComponentActivity() {
                 "Không thể mở cài đặt quyền Hiển thị trên ứng dụng khác",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            AppIconCache.clear()
         }
     }
 

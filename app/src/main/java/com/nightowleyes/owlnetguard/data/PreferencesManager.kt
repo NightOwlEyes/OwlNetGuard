@@ -3,7 +3,9 @@ package com.nightowleyes.owlnetguard.data
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.TileService
 import androidx.core.content.edit
@@ -13,6 +15,7 @@ import com.nightowleyes.owlnetguard.service.QuickTileService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 object PreferencesManager {
     private const val PREFS_NAME = "owl_netguard_prefs"
@@ -22,16 +25,23 @@ object PreferencesManager {
     private const val KEY_SHOW_BUBBLE = "show_floating_bubble"
     private const val KEY_SHOW_BUBBLE_ISOLATE = "show_bubble_isolate"
     private const val KEY_SHOW_BUBBLE_DISRUPT = "show_bubble_disrupt"
+    private const val KEY_SHOW_BUBBLE_TOAST = "show_bubble_toast"
+    private const val KEY_BUBBLE_SIZE_PERCENT = "bubble_size_percent"
     private const val KEY_AUTO_UNISOLATE_ON_RECONNECT = "auto_unisolate_on_reconnect"
     private const val KEY_BUBBLE_PACKAGES = "bubble_packages"
     private const val KEY_ACTIVE_PACKAGES = "active_bubble_packages"
     private const val KEY_ISOLATION_MODE = "isolation_mode"
     private const val KEY_EXCLUDED_OVERLAY_PACKAGES = "excluded_overlay_packages"
     private const val KEY_DISMISSED_QS_TILE_SUGGESTION = "dismissed_qs_tile_suggestion"
+    private const val KEY_QS_TILE_DISMISSED_INSTALL_TIME = "qs_tile_dismissed_install_time"
     private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
 
     const val ISOLATION_MODE_ALL = 0
     const val ISOLATION_MODE_FOREGROUND = 1
+    const val BUBBLE_SIZE_MIN = 70
+    const val BUBBLE_SIZE_MAX = 150
+    const val BUBBLE_SIZE_DEFAULT = 100
+    const val BUBBLE_SIZE_STEP = 5
 
     private val _stateVersion = MutableStateFlow(0L)
     val stateVersion: StateFlow<Long> = _stateVersion.asStateFlow()
@@ -71,6 +81,8 @@ object PreferencesManager {
                 putBoolean(KEY_ISOLATION_ACTIVE, syncedPopupOn)
                 putBoolean(KEY_SHOW_BUBBLE_ISOLATE, sp.getBoolean(KEY_SHOW_BUBBLE_ISOLATE, true))
                 putBoolean(KEY_SHOW_BUBBLE_DISRUPT, sp.getBoolean(KEY_SHOW_BUBBLE_DISRUPT, true))
+                putBoolean(KEY_SHOW_BUBBLE_TOAST, sp.getBoolean(KEY_SHOW_BUBBLE_TOAST, true))
+                putInt(KEY_BUBBLE_SIZE_PERCENT, sp.getInt(KEY_BUBBLE_SIZE_PERCENT, BUBBLE_SIZE_DEFAULT))
                 putInt(KEY_ISOLATION_MODE, sp.getInt(KEY_ISOLATION_MODE, ISOLATION_MODE_ALL))
                 putBoolean(KEY_AUTO_UNISOLATE_ON_RECONNECT, sp.getBoolean(KEY_AUTO_UNISOLATE_ON_RECONNECT, true))
                 if (!sp.contains(KEY_EXCLUDED_OVERLAY_PACKAGES)) {
@@ -82,7 +94,7 @@ object PreferencesManager {
     }
 
     fun notifyStateChanged() {
-        _stateVersion.value = System.currentTimeMillis()
+        _stateVersion.update { it + 1L }
     }
 
     // --- 1. Unified Popup & VPN Master Switch (Popup bật = VPN bật, Popup tắt = VPN tắt) ---
@@ -161,6 +173,28 @@ object PreferencesManager {
         return true
     }
 
+    fun isBubbleToastEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_BUBBLE_TOAST, true)
+
+    fun setBubbleToastEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(KEY_SHOW_BUBBLE_TOAST, enabled) }
+        notifyStateChanged()
+    }
+
+    internal fun clampBubbleSizePercent(percent: Int): Int =
+        percent.coerceIn(BUBBLE_SIZE_MIN, BUBBLE_SIZE_MAX)
+
+    fun getBubbleSizePercent(context: Context): Int =
+        clampBubbleSizePercent(prefs(context).getInt(KEY_BUBBLE_SIZE_PERCENT, BUBBLE_SIZE_DEFAULT))
+
+    fun setBubbleSizePercent(context: Context, percent: Int) {
+        val clamped = clampBubbleSizePercent(percent)
+        val sp = prefs(context)
+        if (sp.getInt(KEY_BUBBLE_SIZE_PERCENT, BUBBLE_SIZE_DEFAULT) == clamped) return
+        sp.edit { putInt(KEY_BUBBLE_SIZE_PERCENT, clamped) }
+        notifyStateChanged()
+    }
+
     fun isAutoUnisolateOnReconnect(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AUTO_UNISOLATE_ON_RECONNECT, true)
 
@@ -169,11 +203,45 @@ object PreferencesManager {
         notifyStateChanged()
     }
 
-    fun isQsTileSuggestionDismissed(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_DISMISSED_QS_TILE_SUGGESTION, false)
+    internal fun isQsTileSuggestionDismissedForInstall(
+        dismissedInstallTime: Long,
+        currentInstallTime: Long,
+        legacyDismissed: Boolean
+    ): Boolean {
+        if (currentInstallTime <= 0L) return legacyDismissed
+        return dismissedInstallTime > 0L && dismissedInstallTime == currentInstallTime
+    }
+
+    private fun getFirstInstallTime(context: Context): Long {
+        return try {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            info.firstInstallTime
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    fun isQsTileSuggestionDismissed(context: Context): Boolean {
+        val sp = prefs(context)
+        return isQsTileSuggestionDismissedForInstall(
+            dismissedInstallTime = sp.getLong(KEY_QS_TILE_DISMISSED_INSTALL_TIME, -1L),
+            currentInstallTime = getFirstInstallTime(context),
+            legacyDismissed = sp.getBoolean(KEY_DISMISSED_QS_TILE_SUGGESTION, false)
+        )
+    }
 
     fun setQsTileSuggestionDismissed(context: Context, dismissed: Boolean) {
-        prefs(context).edit { putBoolean(KEY_DISMISSED_QS_TILE_SUGGESTION, dismissed) }
+        val installTime = if (dismissed) getFirstInstallTime(context) else -1L
+        prefs(context).edit {
+            putBoolean(KEY_DISMISSED_QS_TILE_SUGGESTION, dismissed)
+            putLong(KEY_QS_TILE_DISMISSED_INSTALL_TIME, installTime)
+        }
         notifyStateChanged()
     }
 

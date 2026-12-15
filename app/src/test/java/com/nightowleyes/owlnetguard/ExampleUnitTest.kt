@@ -1,7 +1,11 @@
 package com.nightowleyes.owlnetguard
 
+import com.nightowleyes.owlnetguard.data.PreferencesManager
+import com.nightowleyes.owlnetguard.service.BubbleService
 import com.nightowleyes.owlnetguard.ui.dialogs.cleanReleaseNotes
 import com.nightowleyes.owlnetguard.ui.dialogs.compareVersions
+import com.nightowleyes.owlnetguard.ui.utils.computeScaledIconSize
+import com.nightowleyes.owlnetguard.utils.ForegroundAppDetector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,5 +38,73 @@ class ExampleUnitTest {
         assertFalse(cleaned.contains("virustotal"))
         assertFalse(cleaned.contains("Full Changelog"))
         assertTrue(cleaned.contains("Cập nhật mới: Thêm tính năng làm gián đoạn mạng"))
+    }
+
+    @Test
+    fun bubbleSize_clampsAndScalesPixels() {
+        assertEquals(PreferencesManager.BUBBLE_SIZE_MIN, PreferencesManager.clampBubbleSizePercent(50))
+        assertEquals(100, PreferencesManager.clampBubbleSizePercent(100))
+        assertEquals(PreferencesManager.BUBBLE_SIZE_MAX, PreferencesManager.clampBubbleSizePercent(200))
+
+        assertEquals(132, BubbleService.computeBubbleSizePx(44, 100, 3f))
+        assertEquals(198, BubbleService.computeBubbleSizePx(44, 150, 3f))
+        assertEquals(92, BubbleService.computeBubbleSizePx(44, 70, 3f))
+        assertEquals(1, BubbleService.computeBubbleSizePx(1, 70, 0.1f))
+    }
+
+    @Test
+    fun qsTileSuggestionDismissed_resetsOnReinstall() {
+        assertFalse(
+            PreferencesManager.isQsTileSuggestionDismissedForInstall(
+                dismissedInstallTime = -1L,
+                currentInstallTime = 1000L,
+                legacyDismissed = false
+            )
+        )
+        assertTrue(
+            PreferencesManager.isQsTileSuggestionDismissedForInstall(
+                dismissedInstallTime = 1000L,
+                currentInstallTime = 1000L,
+                legacyDismissed = true
+            )
+        )
+        assertFalse(
+            PreferencesManager.isQsTileSuggestionDismissedForInstall(
+                dismissedInstallTime = 1000L,
+                currentInstallTime = 2000L,
+                legacyDismissed = true
+            )
+        )
+        assertFalse(
+            PreferencesManager.isQsTileSuggestionDismissedForInstall(
+                dismissedInstallTime = -1L,
+                currentInstallTime = 2000L,
+                legacyDismissed = true
+            )
+        )
+        assertTrue(
+            PreferencesManager.isQsTileSuggestionDismissedForInstall(
+                dismissedInstallTime = -1L,
+                currentInstallTime = 0L,
+                legacyDismissed = true
+            )
+        )
+    }
+
+    @Test
+    fun computeScaledIconSize_clampsLargeAndInvalidBounds() {
+        assertEquals(96 to 96, computeScaledIconSize(512, 512, 96))
+        assertEquals(96 to 48, computeScaledIconSize(400, 200, 96))
+        assertEquals(64 to 64, computeScaledIconSize(64, 64, 96))
+        assertEquals(80 to 80, computeScaledIconSize(0, -1, 80))
+    }
+
+    @Test
+    fun computeIncrementalQueryStart_clampsToWindowAndHandlesClockSkew() {
+        val now = 1_000_000L
+        assertEquals(now - 180_000L, ForegroundAppDetector.computeIncrementalQueryStart(0L, now))
+        assertEquals(now - 180_000L, ForegroundAppDetector.computeIncrementalQueryStart(now + 5_000L, now))
+        assertEquals(now - 2_000L, ForegroundAppDetector.computeIncrementalQueryStart(now - 500L, now))
+        assertEquals(now - 180_000L, ForegroundAppDetector.computeIncrementalQueryStart(now - 300_000L, now))
     }
 }

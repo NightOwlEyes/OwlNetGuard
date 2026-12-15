@@ -14,8 +14,22 @@ import com.nightowleyes.owlnetguard.ui.MainActivity
 
 class QuickTileService : TileService() {
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        PreferencesManager.setQsTileSuggestionDismissed(this, true)
+        refreshTile()
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        PreferencesManager.setQsTileSuggestionDismissed(this, false)
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        if (!PreferencesManager.isQsTileSuggestionDismissed(this)) {
+            PreferencesManager.setQsTileSuggestionDismissed(this, true)
+        }
         refreshTile()
     }
 

@@ -7,12 +7,16 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
@@ -21,6 +25,7 @@ import com.nightowleyes.owlnetguard.R
 import com.nightowleyes.owlnetguard.data.PreferencesManager
 import com.nightowleyes.owlnetguard.receiver.NotificationActionReceiver
 import com.nightowleyes.owlnetguard.ui.MainActivity
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.concurrent.thread
 
 class LocalVpnService : VpnService() {
@@ -28,8 +33,12 @@ class LocalVpnService : VpnService() {
     @Volatile
     private var vpnInterface: ParcelFileDescriptor? = null
 
-    @Volatile
-    private var isDrainThreadRunning: Boolean = false
+    private val drainLock = Any()
+    private var drainThread: Thread? = null
+    private val pendingCloseFds = ConcurrentLinkedQueue<ParcelFileDescriptor>()
+
+    private var notifIconNormal: Bitmap? = null
+    private var notifIconIsolated: Bitmap? = null
 
     @Volatile
     private var lastEstablishedBlocked: Boolean? = null
@@ -39,28 +48,24 @@ class LocalVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         startOrUpdateForegroundNotification()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_VPN) {
+        startOrUpdateForegroundNotification()
+
+        if (intent?.action == ACTION_STOP_VPN || !shouldRunBackgroundVpn(this)) {
             stopVpnInternal()
             return START_NOT_STICKY
         }
 
         if (intent?.action == ACTION_UPDATE_NOTIFICATION) {
-            if (isRunning && shouldRunBackgroundVpn(this)) {
-                startOrUpdateForegroundNotification()
-            }
             return START_STICKY
         }
 
-        if (!shouldRunBackgroundVpn(this)) {
-            stopVpnInternal()
-            return START_NOT_STICKY
-        }
-
         applyVpnTunnelSynchronized()
+        BubbleService.sync(this)
 
         return START_STICKY
     }
@@ -108,11 +113,9 @@ class LocalVpnService : VpnService() {
             isRunning = false
             lastEstablishedBlocked = null
             lastEstablishedPackages = emptySet()
-            try {
-                vpnInterface?.close()
-            } catch (_: Exception) {
-            }
+            val oldFd = vpnInterface
             vpnInterface = null
+            retireFd(oldFd)
             return
         }
 
@@ -126,11 +129,11 @@ class LocalVpnService : VpnService() {
         }
 
         try {
-            // Exact GauVPN Builder logic:
+            // Exact GauVPN Builder logic with non-blocking FD for race-free close
             val builder = Builder()
                 .setSession("MiniNetworkBlocker")
                 .setMtu(1500)
-                .setBlocking(true)
+                .setBlocking(false)
                 .addAddress("10.215.173.1", 30)
                 .addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
 
@@ -188,79 +191,121 @@ class LocalVpnService : VpnService() {
                 ensureDrainThreadStarted()
             }
 
-            if (oldFd != null) {
-                try {
-                    oldFd.close()
-                } catch (_: Exception) {
-                }
-            }
+            retireFd(oldFd)
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    private fun ensureDrainThreadStarted() {
-        if (isDrainThreadRunning) return
-        isDrainThreadRunning = true
-        thread(start = true, isDaemon = true, name = "VpnSinkholeDrain") {
-            val buffer = ByteArray(32767)
-            val pollFd = StructPollfd()
-            val pollFds = arrayOf(pollFd)
+    private fun closePendingFds() {
+        while (true) {
+            val fd = pendingCloseFds.poll() ?: break
+            try {
+                fd.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
-            while (isRunning) {
-                val pfd = vpnInterface
-                if (pfd == null) {
-                    try {
-                        Thread.sleep(80L)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                    continue
-                }
+    private fun retireFd(pfd: ParcelFileDescriptor?) {
+        if (pfd == null) return
+        val deferToDrain = synchronized(drainLock) {
+            val alive = drainThread?.isAlive == true && drainThread !== Thread.currentThread()
+            if (alive) {
+                pendingCloseFds.offer(pfd)
+                drainThread?.interrupt()
+            }
+            alive
+        }
+        if (!deferToDrain) {
+            try {
+                pfd.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun ensureDrainThreadStarted() {
+        synchronized(drainLock) {
+            if (drainThread?.isAlive == true || !isRunning) return
+            drainThread = thread(start = true, isDaemon = true, name = "VpnSinkholeDrain") {
+                val buffer = ByteArray(2048)
+                val pollFd = StructPollfd()
+                val pollFds = arrayOf(pollFd)
+
                 try {
-                    val fd = pfd.fileDescriptor
-                    if (!fd.valid()) {
-                        try {
-                            Thread.sleep(50L)
-                        } catch (_: InterruptedException) {
-                            break
-                        }
-                        continue
-                    }
-                    pollFd.fd = fd
-                    pollFd.events = OsConstants.POLLIN.toShort()
-                    pollFd.revents = 0
-                    val ready = Os.poll(pollFds, 100)
-                    if (!isRunning || vpnInterface !== pfd) continue
-                    if (ready > 0) {
-                        val revents = pollFd.revents.toInt()
-                        if ((revents and (OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL)) != 0) {
+                    while (isRunning) {
+                        closePendingFds()
+                        val pfd = vpnInterface
+                        if (pfd == null) {
                             try {
                                 Thread.sleep(50L)
                             } catch (_: InterruptedException) {
-                                break
+                                if (!isRunning) break
                             }
                             continue
                         }
-                        if ((revents and OsConstants.POLLIN) != 0) {
-                            val bytesRead = Os.read(fd, buffer, 0, buffer.size)
-                            if (bytesRead < 0) {
-                                Thread.sleep(20L)
+                        try {
+                            val fd = pfd.fileDescriptor
+                            if (!fd.valid()) {
+                                try {
+                                    Thread.sleep(50L)
+                                } catch (_: InterruptedException) {
+                                    if (!isRunning) break
+                                }
+                                continue
+                            }
+                            pollFd.fd = fd
+                            pollFd.events = OsConstants.POLLIN.toShort()
+                            pollFd.revents = 0
+                            val ready = Os.poll(pollFds, 500)
+                            if (!isRunning || vpnInterface !== pfd) continue
+                            if (ready > 0) {
+                                val revents = pollFd.revents.toInt()
+                                if ((revents and (OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL)) != 0) {
+                                    try {
+                                        Thread.sleep(50L)
+                                    } catch (_: InterruptedException) {
+                                        if (!isRunning) break
+                                    }
+                                    continue
+                                }
+                                if ((revents and OsConstants.POLLIN) != 0) {
+                                    while (isRunning && vpnInterface === pfd) {
+                                        try {
+                                            val bytesRead = Os.read(fd, buffer, 0, buffer.size)
+                                            if (bytesRead <= 0) break
+                                        } catch (ee: ErrnoException) {
+                                            if (ee.errno == OsConstants.EAGAIN ||
+                                                ee.errno == OsConstants.EINTR
+                                            ) {
+                                                break
+                                            }
+                                            throw ee
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: InterruptedException) {
+                            if (!isRunning) break
+                        } catch (_: Exception) {
+                            if (!isRunning || vpnInterface !== pfd) continue
+                            try {
+                                Thread.sleep(50L)
+                            } catch (_: InterruptedException) {
+                                if (!isRunning) break
                             }
                         }
                     }
-                } catch (_: InterruptedException) {
-                    break
-                } catch (_: Exception) {
-                    if (!isRunning || vpnInterface !== pfd) continue
-                    try {
-                        Thread.sleep(50L)
-                    } catch (_: InterruptedException) {
-                        break
+                } finally {
+                    synchronized(drainLock) {
+                        closePendingFds()
+                        if (drainThread === Thread.currentThread()) {
+                            drainThread = null
+                        }
                     }
                 }
             }
-            isDrainThreadRunning = false
         }
     }
 
@@ -317,14 +362,7 @@ class LocalVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val largeIcon = try {
-            BitmapFactory.decodeResource(
-                resources,
-                if (effectiveCount > 0) R.drawable.logo_faceted_apex_isolated else R.drawable.logo_faceted_apex
-            )
-        } catch (_: Exception) {
-            null
-        }
+        val largeIcon = getNotificationLargeIcon(effectiveCount > 0)
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle(title)
@@ -359,16 +397,40 @@ class LocalVpnService : VpnService() {
         }
     }
 
+    private fun getNotificationLargeIcon(isolated: Boolean): Bitmap? {
+        val cached = if (isolated) notifIconIsolated else notifIconNormal
+        if (cached != null && !cached.isRecycled) return cached
+        val decoded = try {
+            val resId = if (isolated) R.drawable.logo_faceted_apex_isolated else R.drawable.logo_faceted_apex
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            BitmapFactory.decodeResource(resources, resId, opts)
+        } catch (_: Exception) {
+            null
+        }
+        if (isolated) {
+            notifIconIsolated = decoded
+        } else {
+            notifIconNormal = decoded
+        }
+        return decoded
+    }
+
     @Synchronized
     private fun stopVpnInternal() {
         isRunning = false
         lastEstablishedBlocked = null
         lastEstablishedPackages = emptySet()
-        try {
-            vpnInterface?.close()
-        } catch (_: Exception) {
-        }
+        val old = vpnInterface
         vpnInterface = null
+        retireFd(old)
+        val threadToJoin = synchronized(drainLock) { drainThread }
+        if (threadToJoin != null && threadToJoin !== Thread.currentThread() && threadToJoin.isAlive) {
+            try {
+                threadToJoin.join(150L)
+            } catch (_: InterruptedException) {
+            }
+        }
+        closePendingFds()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
@@ -377,6 +439,9 @@ class LocalVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         stopVpnInternal()
         super.onDestroy()
     }
@@ -396,6 +461,11 @@ class LocalVpnService : VpnService() {
         @Volatile
         var isRunning: Boolean = false
 
+        @Volatile
+        private var activeInstance: LocalVpnService? = null
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
         /**
          * "Cách ly ứng dụng" maintains the Background VPN service.
          */
@@ -404,14 +474,14 @@ class LocalVpnService : VpnService() {
         }
 
         fun updateNotification(context: Context) {
+            val svc = activeInstance ?: return
             val appCtx = context.applicationContext
-            if (isRunning) {
-                try {
-                    val intent = Intent(appCtx, LocalVpnService::class.java).apply {
-                        action = ACTION_UPDATE_NOTIFICATION
+            mainHandler.post {
+                if (activeInstance === svc && shouldRunBackgroundVpn(appCtx)) {
+                    try {
+                        svc.startOrUpdateForegroundNotification()
+                    } catch (_: Exception) {
                     }
-                    appCtx.startService(intent)
-                } catch (_: Exception) {
                 }
             }
         }
@@ -439,12 +509,35 @@ class LocalVpnService : VpnService() {
 
         fun stop(context: Context) {
             val appCtx = context.applicationContext
-            try {
-                val intent = Intent(appCtx, LocalVpnService::class.java).apply {
-                    action = ACTION_STOP_VPN
+            val svc = activeInstance
+            if (svc != null) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    try {
+                        svc.stopVpnInternal()
+                    } catch (_: Exception) {
+                    }
+                } else {
+                    mainHandler.post {
+                        try {
+                            svc.stopVpnInternal()
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
-                appCtx.startService(intent)
-            } catch (_: Exception) {
+                return
+            }
+            if (isRunning) {
+                try {
+                    val intent = Intent(appCtx, LocalVpnService::class.java).apply {
+                        action = ACTION_STOP_VPN
+                    }
+                    appCtx.startService(intent)
+                } catch (_: Exception) {
+                    try {
+                        appCtx.stopService(Intent(appCtx, LocalVpnService::class.java))
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
     }

@@ -7,10 +7,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.nightowleyes.owlnetguard.R
 
 val JosefinSans = FontFamily(
-    Font(R.font.josefin_sans_light, FontWeight.Light),
     Font(R.font.josefin_sans_regular, FontWeight.Normal),
-    Font(R.font.josefin_sans_medium, FontWeight.Medium),
-    Font(R.font.josefin_sans_semibold, FontWeight.SemiBold),
     Font(R.font.josefin_sans_bold, FontWeight.Bold)
 )
 

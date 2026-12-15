@@ -85,7 +85,9 @@ fun MainScreen(
     val stateVersion by PreferencesManager.stateVersion.collectAsState()
 
     var allApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
+    var selectedBaseApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isLoadingAllApps by remember { mutableStateOf(false) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
 
     var showInfoMenu by remember { mutableStateOf(false) }
@@ -104,6 +106,8 @@ fun MainScreen(
 
     var showBubbleIsolate by remember { mutableStateOf(PreferencesManager.isBubbleIsolateVisible(context)) }
     var showBubbleDisrupt by remember { mutableStateOf(PreferencesManager.isBubbleDisruptVisible(context)) }
+    var bubbleSizePercent by remember { mutableIntStateOf(PreferencesManager.getBubbleSizePercent(context)) }
+    var showBubbleToast by remember { mutableStateOf(PreferencesManager.isBubbleToastEnabled(context)) }
     var isAutoUnisolateOnReconnect by remember { mutableStateOf(PreferencesManager.isAutoUnisolateOnReconnect(context)) }
     var excludedOverlayPackages by remember { mutableStateOf(PreferencesManager.getExcludedOverlayPackages(context)) }
     var showExcludedAppsDialog by remember { mutableStateOf(false) }
@@ -126,6 +130,8 @@ fun MainScreen(
 
         showBubbleIsolate = PreferencesManager.isBubbleIsolateVisible(context)
         showBubbleDisrupt = PreferencesManager.isBubbleDisruptVisible(context)
+        bubbleSizePercent = PreferencesManager.getBubbleSizePercent(context)
+        showBubbleToast = PreferencesManager.isBubbleToastEnabled(context)
         isAutoUnisolateOnReconnect = PreferencesManager.isAutoUnisolateOnReconnect(context)
         excludedOverlayPackages = PreferencesManager.getExcludedOverlayPackages(context)
         isQsTileSuggestionDismissed = PreferencesManager.isQsTileSuggestionDismissed(context)
@@ -148,13 +154,20 @@ fun MainScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        isLoading = true
-        val loaded = AppListLoader(context).loadApps()
-        val installedSet = loaded.mapTo(LinkedHashSet()) { it.packageName }
-        PreferencesManager.pruneUninstalledPackages(context, installedSet)
-        allApps = loaded
-        isLoading = false
+    LaunchedEffect(bubblePackages) {
+        if (allApps.isNotEmpty()) {
+            selectedBaseApps = allApps.filter { bubblePackages.contains(it.packageName) }
+            isLoading = false
+        } else {
+            val (loadedSelected, installedSelected) = AppListLoader(context).loadSelectedApps(bubblePackages)
+            bubblePackages.forEach { pkg ->
+                if (pkg != context.packageName && !installedSelected.contains(pkg)) {
+                    PreferencesManager.removePackageFromBubble(context, pkg)
+                }
+            }
+            selectedBaseApps = loadedSelected
+            isLoading = false
+        }
         refreshPrefsState()
 
         if (PreferencesManager.getIsolationMode(context) == PreferencesManager.ISOLATION_MODE_FOREGROUND &&
@@ -164,12 +177,33 @@ fun MainScreen(
         }
     }
 
+    LaunchedEffect(showAppPickerDialog, showExcludedAppsDialog) {
+        if ((showAppPickerDialog || showExcludedAppsDialog) && allApps.isEmpty()) {
+            isLoadingAllApps = true
+            val loaded = AppListLoader(context).loadApps()
+            val installedSet = loaded.mapTo(LinkedHashSet()) { it.packageName }
+            PreferencesManager.pruneUninstalledPackages(context, installedSet)
+            allApps = loaded
+            selectedBaseApps = loaded.filter { bubblePackages.contains(it.packageName) }
+            isLoadingAllApps = false
+            refreshPrefsState()
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                NetworkSettingsHelper.updateStatus(context)
-                refreshPrefsState()
-                PreferencesManager.syncAllServices(context)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    NetworkSettingsHelper.updateStatus(context)
+                    refreshPrefsState()
+                    PreferencesManager.syncAllServices(context)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    if (!showAppPickerDialog && !showExcludedAppsDialog) {
+                        allApps = emptyList()
+                    }
+                }
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -237,6 +271,15 @@ fun MainScreen(
                             PreferencesManager.setQsTileSuggestionDismissed(context, true)
                             Toast.makeText(context, "OwlNetGuard đã có sẵn trên thanh Cài đặt nhanh.", Toast.LENGTH_SHORT).show()
                         }
+                        else -> {
+                            if (resultCode >= 1000) {
+                                Toast.makeText(
+                                    context,
+                                    "Kéo thanh thông báo xuống -> Chỉnh sửa -> Kéo OwlNetGuard lên Cài đặt nhanh",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -257,8 +300,8 @@ fun MainScreen(
 
     val isPopupActive = isPopupEnabled && canDrawOverlays && isVpnGranted
     val isAppIsolatedOverall = isPopupActive && isBubbleIsolated
-    val selectedApps = remember(allApps, bubblePackages, activePackages, isAppIsolatedOverall) {
-        allApps
+    val selectedApps = remember(selectedBaseApps, bubblePackages, activePackages, isAppIsolatedOverall) {
+        selectedBaseApps
             .filter { bubblePackages.contains(it.packageName) }
             .map { app ->
                 app.copy(
@@ -298,6 +341,10 @@ fun MainScreen(
                     onOpenDonate = {
                         showInfoMenu = false
                         activeDialog = InfoDialogType.DONATE
+                    },
+                    onRequestAddQsTile = {
+                        showInfoMenu = false
+                        requestAddQuickSettingsTile()
                     }
                 )
 
@@ -333,6 +380,8 @@ fun MainScreen(
                         totalSelectedCount = selectedApps.size,
                         showIsolate = showBubbleIsolate,
                         showDisrupt = showBubbleDisrupt,
+                        bubbleSizePercent = bubbleSizePercent,
+                        showBubbleToast = showBubbleToast,
                         isolationMode = isolationMode,
                         hasUsageStatsPermission = hasUsageStatsPermission,
                         isAutoUnisolate = isAutoUnisolateOnReconnect,
@@ -378,6 +427,13 @@ fun MainScreen(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
+                        },
+                        onBubbleSizeChange = { percent ->
+                            bubbleSizePercent = percent
+                            PreferencesManager.setBubbleSizePercent(context, percent)
+                        },
+                        onToggleBubbleToast = { enabled ->
+                            PreferencesManager.setBubbleToastEnabled(context, enabled)
                         },
                         onShowDisruptInfo = { showDisruptInfoDialog = true },
                         onToggleAutoUnisolate = { PreferencesManager.setAutoUnisolateOnReconnect(context, it) },
@@ -525,6 +581,7 @@ fun MainScreen(
             if (showAppPickerDialog) {
                 AppPickerDialog(
                     allApps = allApps,
+                    isLoading = isLoadingAllApps,
                     selectedPackages = bubblePackages,
                     onToggleSelectApp = { pkg ->
                         PreferencesManager.togglePackageInBubble(context, pkg)
@@ -536,6 +593,7 @@ fun MainScreen(
             if (showExcludedAppsDialog) {
                 ExcludedAppsDialog(
                     allApps = allApps,
+                    isLoading = isLoadingAllApps,
                     excludedPackages = excludedOverlayPackages,
                     onToggleExcludedApp = { pkg ->
                         PreferencesManager.toggleExcludedOverlayPackage(context, pkg)

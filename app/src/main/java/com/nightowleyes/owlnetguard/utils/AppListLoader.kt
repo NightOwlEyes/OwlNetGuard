@@ -11,6 +11,58 @@ import kotlinx.coroutines.withContext
 
 class AppListLoader(private val context: Context) {
 
+    private fun buildAppInfo(
+        pm: PackageManager,
+        pkg: String,
+        appInfo: ApplicationInfo,
+        activeSet: Set<String>,
+        bubbleSet: Set<String>
+    ): AppInfo {
+        val label = try {
+            pm.getApplicationLabel(appInfo).toString().ifBlank { pkg }
+        } catch (_: Exception) {
+            pkg
+        }
+        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+            (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+        val inBubble = bubbleSet.contains(pkg)
+        return AppInfo(
+            name = label,
+            packageName = pkg,
+            uid = appInfo.uid,
+            isBlocked = inBubble && activeSet.contains(pkg),
+            isInBubble = inBubble,
+            isSystemApp = isSystem
+        )
+    }
+
+    suspend fun loadSelectedApps(packages: Set<String>): Pair<List<AppInfo>, Set<String>> =
+        withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val ownPkg = context.packageName
+            val activeSet = PreferencesManager.getActivePackages(context)
+            val bubbleSet = PreferencesManager.getBubblePackages(context)
+            val result = ArrayList<AppInfo>(packages.size)
+            val installed = LinkedHashSet<String>(packages.size)
+
+            for (pkg in packages) {
+                if (pkg == ownPkg) continue
+                try {
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    installed.add(pkg)
+                    result.add(buildAppInfo(pm, pkg, info, activeSet, bubbleSet))
+                } catch (_: PackageManager.NameNotFoundException) {
+                }
+            }
+
+            result.sortWith(
+                compareByDescending<AppInfo> { it.isBlocked }
+                    .thenBy { it.isSystemApp }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            )
+            result to installed
+        }
+
     suspend fun loadApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val ownPkg = context.packageName
@@ -44,31 +96,7 @@ class AppListLoader(private val context: Context) {
 
         val result = ArrayList<AppInfo>(packageMap.size)
         for ((pkg, appInfo) in packageMap) {
-            val label = try {
-                pm.getApplicationLabel(appInfo).toString().ifBlank { pkg }
-            } catch (_: Exception) {
-                pkg
-            }
-            val icon = try {
-                pm.getApplicationIcon(appInfo)
-            } catch (_: Exception) {
-                null
-            }
-            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
-
-            val inBubble = bubbleSet.contains(pkg)
-            result.add(
-                AppInfo(
-                    name = label,
-                    packageName = pkg,
-                    uid = appInfo.uid,
-                    icon = icon,
-                    isBlocked = inBubble && activeSet.contains(pkg),
-                    isInBubble = inBubble,
-                    isSystemApp = isSystem
-                )
-            )
+            result.add(buildAppInfo(pm, pkg, appInfo, activeSet, bubbleSet))
         }
 
         result.sortWith(

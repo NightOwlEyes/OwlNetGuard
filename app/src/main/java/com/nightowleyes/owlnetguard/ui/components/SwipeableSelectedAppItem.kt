@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,7 +47,7 @@ import com.nightowleyes.owlnetguard.ui.theme.FacetedTileShape
 import com.nightowleyes.owlnetguard.ui.theme.SlateSurface
 import com.nightowleyes.owlnetguard.ui.theme.TextMuted
 import com.nightowleyes.owlnetguard.ui.theme.TextPrimary
-import com.nightowleyes.owlnetguard.ui.utils.toImageBitmap
+import com.nightowleyes.owlnetguard.ui.utils.rememberAppIcon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,9 +132,7 @@ fun SelectedAppRowCard(
     app: AppInfo
 ) {
     val isIsolated = app.isBlocked
-    val iconBitmap = remember(app.packageName, app.icon) {
-        app.icon?.toImageBitmap(width = 112, height = 112)
-    }
+    val iconBitmap = rememberAppIcon(app.packageName, sizePx = 96)
 
     val cardBorderBrush = remember(isIsolated) {
         if (isIsolated) {
@@ -150,7 +149,7 @@ fun SelectedAppRowCard(
             .clip(FacetedTileShape),
         shape = FacetedTileShape,
         colors = CardDefaults.cardColors(
-            containerColor = if (isIsolated) DangerRedMuted.copy(alpha = 0.42f) else SlateSurface
+            containerColor = if (isIsolated) DangerRedMuted.copy(alpha = 0.42f).compositeOver(SlateSurface) else SlateSurface
         ),
         border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {

@@ -50,7 +50,8 @@ fun HeaderSection(
     onToggleInfoMenu: () -> Unit,
     onDismissInfoMenu: () -> Unit,
     onSelectDialog: (InfoDialogType) -> Unit,
-    onOpenDonate: () -> Unit
+    onOpenDonate: () -> Unit,
+    onRequestAddQsTile: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -175,6 +176,17 @@ fun HeaderSection(
                         onClick = { onSelectDialog(InfoDialogType.DONATE) }
                     )
                     HorizontalDivider(color = SlateBorder)
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Thêm ô Cài đặt nhanh",
+                                color = TextPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        onClick = onRequestAddQsTile
+                    )
                     DropdownMenuItem(
                         text = {
                             Text(

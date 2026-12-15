@@ -127,4 +127,9 @@ class DraggableBubbleContainer @JvmOverloads constructor(
         super.performClick()
         return true
     }
+
+    override fun onDetachedFromWindow() {
+        mainHandler.removeCallbacks(longPressRunnable)
+        super.onDetachedFromWindow()
+    }
 }

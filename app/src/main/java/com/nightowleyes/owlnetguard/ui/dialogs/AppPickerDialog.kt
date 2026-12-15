@@ -24,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -66,14 +67,15 @@ import com.nightowleyes.owlnetguard.ui.theme.SlateSurfaceHighlight
 import com.nightowleyes.owlnetguard.ui.theme.TextMuted
 import com.nightowleyes.owlnetguard.ui.theme.TextPrimary
 import com.nightowleyes.owlnetguard.ui.theme.TextSecondary
-import com.nightowleyes.owlnetguard.ui.utils.toImageBitmap
+import com.nightowleyes.owlnetguard.ui.utils.rememberAppIcon
 
 @Composable
 fun AppPickerDialog(
     allApps: List<AppInfo>,
     selectedPackages: Set<String>,
     onToggleSelectApp: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isLoading: Boolean = false
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
@@ -213,20 +215,28 @@ fun AppPickerDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider(color = SlateBorder)
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 6.dp)
-                ) {
+                if (isLoading && allApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = CyberCyan)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(vertical = 6.dp)
+                    ) {
                     items(
                         items = filteredApps,
                         key = { it.packageName }
                     ) { app ->
                         val isSelected = selectedPackages.contains(app.packageName)
-                        val iconBitmap = remember(app.packageName, app.icon) {
-                            app.icon?.toImageBitmap(width = 96, height = 96)
-                        }
+                        val iconBitmap = rememberAppIcon(app.packageName, sizePx = 96)
 
                         Row(
                             modifier = Modifier
@@ -313,6 +323,7 @@ fun AppPickerDialog(
                             )
                         }
                     }
+                }
                 }
             }
         }

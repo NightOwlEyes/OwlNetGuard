@@ -1,5 +1,13 @@
 package com.nightowleyes.owlnetguard.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,11 +32,19 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,6 +54,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -251,6 +269,8 @@ fun FloatingHudSettingsCard(
     totalSelectedCount: Int,
     showIsolate: Boolean,
     showDisrupt: Boolean,
+    bubbleSizePercent: Int,
+    showBubbleToast: Boolean,
     isolationMode: Int,
     hasUsageStatsPermission: Boolean,
     isAutoUnisolate: Boolean,
@@ -258,6 +278,8 @@ fun FloatingHudSettingsCard(
     onToggleMasterPopup: (Boolean) -> Unit,
     onToggleIsolate: (Boolean) -> Unit,
     onToggleDisrupt: (Boolean) -> Unit,
+    onBubbleSizeChange: (Int) -> Unit,
+    onToggleBubbleToast: (Boolean) -> Unit,
     onShowDisruptInfo: () -> Unit = {},
     onToggleAutoUnisolate: (Boolean) -> Unit,
     onSelectIsolationMode: (Int) -> Unit,
@@ -283,10 +305,17 @@ fun FloatingHudSettingsCard(
     }
 
     val containerColor = if (isScarletState) {
-        DangerRedMuted.copy(alpha = 0.32f)
+        DangerRedMuted.copy(alpha = 0.32f).compositeOver(SlateSurface)
     } else {
         SlateSurface
     }
+
+    var isAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isAdvancedExpanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "hudAdvancedChevronRotation"
+    )
 
     Card(
         modifier = Modifier
@@ -299,13 +328,13 @@ fun FloatingHudSettingsCard(
         Box(modifier = Modifier.fillMaxWidth()) {
             ComposeCanvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
-                val h = size.height
+                val facetHeight = 220.dp.toPx()
                 val accent = if (isScarletState) DangerRed else BrandPrimary
                 val p1 = Path().apply {
                     moveTo(w * 0.68f, 0f)
                     lineTo(w, 0f)
-                    lineTo(w, h * 0.55f)
-                    lineTo(w * 0.82f, h * 0.34f)
+                    lineTo(w, facetHeight * 0.55f)
+                    lineTo(w * 0.82f, facetHeight * 0.34f)
                     close()
                 }
                 drawPath(p1, accent.copy(alpha = if (isPopupActive) 0.12f else 0.06f))
@@ -448,7 +477,7 @@ fun FloatingHudSettingsCard(
                     color = SlateBorder
                 )
 
-                // Section 2: Phạm vi cách ly (tinh gọn bỏ dòng chú thích thừa)
+                // Section 2: Phạm vi cách ly (hiển thị ngay cả khi thu gọn)
                 Text(
                     text = "Phạm vi cách ly",
                     color = TextPrimary,
@@ -531,45 +560,188 @@ fun FloatingHudSettingsCard(
                     }
                 }
 
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = SlateBorder
-                )
-
-                // Section 3: Tự hủy cách ly (ngắn gọn, rõ ý)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // Phần mở rộng trượt dọc (Kích thước phím nổi, Tự hủy cách ly, Thông báo phím nổi)
+                AnimatedVisibility(
+                    visible = isAdvancedExpanded,
+                    enter = expandVertically(
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                        expandFrom = Alignment.Top
+                    ) + fadeIn(animationSpec = tween(durationMillis = 220)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.Top
+                    ) + fadeOut(animationSpec = tween(durationMillis = 180))
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp)
-                    ) {
-                        Text(
-                            text = "Tự hủy cách ly",
-                            color = TextPrimary,
-                            fontFamily = JosefinSans,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            color = SlateBorder
                         )
-                        Text(
-                            text = "Khi bật lại mạng hoặc làm gián đoạn",
-                            color = TextSecondary,
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+
+                        // 1. Kích thước phím nổi
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Kích thước phím nổi",
+                                color = TextPrimary,
+                                fontFamily = JosefinSans,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(FacetedBadgeShape)
+                                    .background(BrandPrimary.copy(alpha = 0.25f))
+                                    .border(1.dp, CyberCyan.copy(alpha = 0.5f), FacetedBadgeShape)
+                                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                            ) {
+                                Text(
+                                    text = "$bubbleSizePercent%",
+                                    color = CyberCyanLight,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                        }
+                        Slider(
+                            value = bubbleSizePercent.toFloat(),
+                            onValueChange = { raw ->
+                                val snapped = ((raw / PreferencesManager.BUBBLE_SIZE_STEP).roundToInt() *
+                                    PreferencesManager.BUBBLE_SIZE_STEP)
+                                    .coerceIn(PreferencesManager.BUBBLE_SIZE_MIN, PreferencesManager.BUBBLE_SIZE_MAX)
+                                if (snapped != bubbleSizePercent) {
+                                    onBubbleSizeChange(snapped)
+                                }
+                            },
+                            valueRange = PreferencesManager.BUBBLE_SIZE_MIN.toFloat()..PreferencesManager.BUBBLE_SIZE_MAX.toFloat(),
+                            steps = ((PreferencesManager.BUBBLE_SIZE_MAX - PreferencesManager.BUBBLE_SIZE_MIN) /
+                                PreferencesManager.BUBBLE_SIZE_STEP) - 1,
+                            colors = SliderDefaults.colors(
+                                thumbColor = CyberCyan,
+                                activeTrackColor = BrandPrimary,
+                                inactiveTrackColor = SlateSurfaceElevated,
+                                activeTickColor = CyberCyanLight.copy(alpha = 0.6f),
+                                inactiveTickColor = TextMuted.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            color = SlateBorder
+                        )
+
+                        // 2. Tự hủy cách ly
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Tự hủy cách ly",
+                                    color = TextPrimary,
+                                    fontFamily = JosefinSans,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Khi bật lại mạng hoặc làm gián đoạn",
+                                    color = TextSecondary,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FacetedSwitch(
+                                checked = isAutoUnisolate,
+                                onCheckedChange = onToggleAutoUnisolate,
+                                enabled = true,
+                                checkedTrackColor = BrandPrimary,
+                                uncheckedTrackColor = SlateSurfaceElevated,
+                                checkedThumbColor = Color.White,
+                                uncheckedThumbColor = TextMuted
+                            )
+                        }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            color = SlateBorder
+                        )
+
+                        // 3. Thông báo phím nổi
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Thông báo phím nổi",
+                                    color = TextPrimary,
+                                    fontFamily = JosefinSans,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Hiện chữ nổi khi bật/tắt cách ly, gián đoạn",
+                                    color = TextSecondary,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FacetedSwitch(
+                                checked = showBubbleToast,
+                                onCheckedChange = onToggleBubbleToast,
+                                enabled = true,
+                                checkedTrackColor = BrandPrimary,
+                                uncheckedTrackColor = SlateSurfaceElevated,
+                                checkedThumbColor = Color.White,
+                                uncheckedThumbColor = TextMuted
+                            )
+                        }
                     }
-                    FacetedSwitch(
-                        checked = isAutoUnisolate,
-                        onCheckedChange = onToggleAutoUnisolate,
-                        enabled = true,
-                        checkedTrackColor = BrandPrimary,
-                        uncheckedTrackColor = SlateSurfaceElevated,
-                        checkedThumbColor = Color.White,
-                        uncheckedThumbColor = TextMuted
+                }
+
+                // Thanh bấm mở rộng / thu gọn luôn nằm dưới AnimatedVisibility để trượt lên/xuống theo
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .clip(FacetedBadgeShape)
+                        .background(SlateSurfaceElevated.copy(alpha = 0.85f))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    BrandPrimary.copy(alpha = 0.55f),
+                                    CyberCyan.copy(alpha = 0.45f)
+                                )
+                            ),
+                            shape = FacetedBadgeShape
+                        )
+                        .clickable { isAdvancedExpanded = !isAdvancedExpanded },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_chevron_faceted),
+                        contentDescription = if (isAdvancedExpanded) "Thu gọn cài đặt nâng cao" else "Mở rộng cài đặt nâng cao",
+                        tint = TextSecondary,
+                        modifier = Modifier
+                            .size(width = 24.dp, height = 14.dp)
+                            .graphicsLayer { rotationZ = chevronRotation }
                     )
                 }
             }

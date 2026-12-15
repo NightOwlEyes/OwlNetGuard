@@ -34,6 +34,18 @@ object NetworkSettingsHelper {
     val status: StateFlow<NetworkStatus> = _status.asStateFlow()
 
     private var isRegistered = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingUpdateRunnable: Runnable? = null
+
+    private fun scheduleUpdate(appCtx: Context) {
+        pendingUpdateRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingUpdateRunnable = null
+            updateStatus(appCtx)
+        }
+        pendingUpdateRunnable = task
+        mainHandler.postDelayed(task, 150L)
+    }
 
     fun init(context: Context) {
         if (isRegistered) return
@@ -42,23 +54,15 @@ object NetworkSettingsHelper {
 
         updateStatus(appCtx)
 
-        // Safe register of ConnectivityManager callbacks
+        // Safe register of ConnectivityManager callback for all physical network interfaces
         try {
             val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             if (cm != null) {
-                // 1. Default network callback (fires on network switches/losses)
-                cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { updateStatus(appCtx) }
-                    override fun onLost(network: Network) { updateStatus(appCtx) }
-                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { updateStatus(appCtx) }
-                })
-
-                // 2. Comprehensive network callback for all physical network interfaces
                 val request = NetworkRequest.Builder().build()
                 cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { updateStatus(appCtx) }
-                    override fun onLost(network: Network) { updateStatus(appCtx) }
-                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { updateStatus(appCtx) }
+                    override fun onAvailable(network: Network) { scheduleUpdate(appCtx) }
+                    override fun onLost(network: Network) { scheduleUpdate(appCtx) }
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { scheduleUpdate(appCtx) }
                 })
             }
         } catch (e: Exception) {
@@ -73,14 +77,11 @@ object NetworkSettingsHelper {
                 addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
                 @Suppress("DEPRECATION")
                 addAction(ConnectivityManager.CONNECTIVITY_ACTION)
-                addAction("android.intent.action.ANY_DATA_STATE")
-                addAction("android.telephony.action.CARRIER_SIGNAL_DEFAULT_NETWORK_AVAILABLE")
-                addAction("android.telephony.action.DATA_ENABLED_CHANGED")
             }
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, intent: Intent?) {
                     if (c != null) {
-                        updateStatus(c.applicationContext)
+                        scheduleUpdate(c.applicationContext)
                     }
                 }
             }
@@ -88,7 +89,7 @@ object NetworkSettingsHelper {
                 appCtx,
                 receiver,
                 filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
+                ContextCompat.RECEIVER_EXPORTED
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -96,9 +97,9 @@ object NetworkSettingsHelper {
 
         // Register ContentObserver for immediate Mobile Data / Wi-Fi / Airplane toggle detection
         try {
-            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            val observer = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
-                    updateStatus(appCtx)
+                    scheduleUpdate(appCtx)
                 }
             }
             appCtx.contentResolver.registerContentObserver(

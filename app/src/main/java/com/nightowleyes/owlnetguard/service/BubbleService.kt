@@ -4,17 +4,22 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -26,9 +31,14 @@ import com.nightowleyes.owlnetguard.utils.NetworkSettingsHelper
 import com.nightowleyes.owlnetguard.utils.NetworkStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 class BubbleService : Service() {
 
@@ -40,6 +50,25 @@ class BubbleService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var disruptFinishRunnable: Runnable? = null
+    private var watcherJob: Job? = null
+    private var snapAnimator: ValueAnimator? = null
+    private var isScreenInteractive: Boolean = true
+    private var isScreenReceiverRegistered: Boolean = false
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenInteractive = true
+                    syncForegroundWatcher()
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                    syncForegroundWatcher()
+                }
+            }
+        }
+    }
 
     private var rootContainer: DraggableBubbleContainer? = null
 
@@ -65,6 +94,7 @@ class BubbleService : Service() {
     private var isDockedRight: Boolean = true
     private var isExpanded: Boolean = false
     private var lastVisualIsolatedState: Boolean? = null
+    private var lastAppliedSizePercent: Int = -1
 
     private val idleFadeRunnable = Runnable {
         rootContainer?.animate()?.alpha(0.55f)?.setDuration(250L)?.start()
@@ -102,20 +132,41 @@ class BubbleService : Service() {
         }
     }
 
-    private val foregroundStateWatcher = object : Runnable {
-        override fun run() {
-            try {
-                if (shouldShowBubble(this@BubbleService)) {
-                    val mode = PreferencesManager.getIsolationMode(this@BubbleService)
-                    val bubblePackages = PreferencesManager.getBubblePackages(this@BubbleService)
-                    val activeApps = PreferencesManager.getActivePackages(this@BubbleService)
+    private fun syncForegroundWatcher() {
+        val shouldWatch = shouldShowBubble(this) &&
+            isScreenInteractive &&
+            PreferencesManager.getIsolationMode(this) == PreferencesManager.ISOLATION_MODE_FOREGROUND
 
-                    if (mode == PreferencesManager.ISOLATION_MODE_FOREGROUND) {
-                        val fg = ForegroundAppDetector.getForegroundPackage(this@BubbleService)
-                        val isTransientOrExcluded = ForegroundAppDetector.isTransientOverlayOrSystemOrExcluded(this@BubbleService, fg)
-
+        if (!shouldWatch) {
+            watcherJob?.cancel()
+            watcherJob = null
+            return
+        }
+        if (watcherJob?.isActive == true) return
+        watcherJob = serviceScope.launch {
+            while (isActive) {
+                try {
+                    if (shouldShowBubble(this@BubbleService) &&
+                        isScreenInteractive &&
+                        PreferencesManager.getIsolationMode(this@BubbleService) == PreferencesManager.ISOLATION_MODE_FOREGROUND
+                    ) {
+                        val bubblePackages = PreferencesManager.getBubblePackages(this@BubbleService)
+                        val activeApps = PreferencesManager.getActivePackages(this@BubbleService)
+                        val sample = withContext(Dispatchers.IO) {
+                            val fg = ForegroundAppDetector.getForegroundPackage(this@BubbleService)
+                            val transient = ForegroundAppDetector.isTransientOverlayOrSystemOrExcluded(
+                                this@BubbleService,
+                                fg
+                            )
+                            val launcher = if (!transient) {
+                                ForegroundAppDetector.isHomeLauncher(this@BubbleService, fg)
+                            } else {
+                                false
+                            }
+                            Triple(fg, transient, launcher)
+                        }
+                        val (fg, isTransientOrExcluded, isLauncher) = sample
                         if (!isTransientOrExcluded) {
-                            val isLauncher = ForegroundAppDetector.isHomeLauncher(this@BubbleService, fg)
                             if (isLauncher) {
                                 hudPausedByUserSessionApp = null
                                 hudLastActiveApp = null
@@ -125,10 +176,8 @@ class BubbleService : Service() {
                                     hudPausedByUserSessionApp = null
                                     hudLastActiveApp = fg
                                     PreferencesManager.setForegroundTunnelPackage(this@BubbleService, fg)
-                                } else {
-                                    if (!activeApps.contains(fg) && fg != hudPausedByUserSessionApp) {
-                                        PreferencesManager.setActiveForegroundApp(this@BubbleService, fg)
-                                    }
+                                } else if (!activeApps.contains(fg) && fg != hudPausedByUserSessionApp) {
+                                    PreferencesManager.setActiveForegroundApp(this@BubbleService, fg)
                                 }
                             } else {
                                 hudPausedByUserSessionApp = null
@@ -136,26 +185,16 @@ class BubbleService : Service() {
                                 PreferencesManager.setForegroundTunnelPackage(this@BubbleService, null)
                             }
                         }
-                    } else {
-                        if (activeApps.isNotEmpty()) {
-                            val currentFg = ForegroundAppDetector.getForegroundPackage(this@BubbleService)
-                            if (currentFg != null && !ForegroundAppDetector.isSystemOrSettingsOrLauncher(this@BubbleService, currentFg)) {
-                                if (activeApps.contains(currentFg)) {
-                                    hudLastActiveApp = currentFg
-                                }
-                            }
+
+                        val currentVisual = computeBubbleVisualIsolated()
+                        if (currentVisual != lastVisualIsolatedState) {
+                            applyBubbleVisualState(currentVisual)
                         }
                     }
-
-                    val currentVisual = computeBubbleVisualIsolated()
-                    if (currentVisual != lastVisualIsolatedState) {
-                        applyBubbleVisualState(currentVisual)
-                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            } finally {
-                handler.postDelayed(this, 250L)
+                delay(350L)
             }
         }
     }
@@ -189,7 +228,23 @@ class BubbleService : Service() {
                 }
             }
 
-            handler.post(foregroundStateWatcher)
+            isScreenInteractive = (getSystemService(POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+            try {
+                val screenFilter = IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                }
+                ContextCompat.registerReceiver(
+                    this,
+                    screenStateReceiver,
+                    screenFilter,
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+                isScreenReceiverRegistered = true
+            } catch (_: Exception) {
+            }
+
+            syncForegroundWatcher()
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(this, "Không thể hiển thị phím nổi: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -204,8 +259,7 @@ class BubbleService : Service() {
             return START_NOT_STICKY
         }
         updateQuickBallState()
-        handler.removeCallbacks(foregroundStateWatcher)
-        handler.post(foregroundStateWatcher)
+        syncForegroundWatcher()
         return START_STICKY
     }
 
@@ -213,8 +267,9 @@ class BubbleService : Service() {
         super.onConfigurationChanged(newConfig)
         val params = windowParams ?: return
         val dm = resources.displayMetrics
-        val hudWidth = rootContainer?.width?.takeIf { it > 0 } ?: (if (isExpanded) 140 else 48 * dm.density).toInt()
-        val hudHeight = rootContainer?.height?.takeIf { it > 0 } ?: (48 * dm.density).toInt()
+        val hudWidth = rootContainer?.width?.takeIf { it > 0 }
+            ?: if (isExpanded) currentExpandedFallbackWidthPx() else currentCollapsedSizePx()
+        val hudHeight = rootContainer?.height?.takeIf { it > 0 } ?: currentCollapsedSizePx()
         val maxX = (dm.widthPixels - hudWidth).coerceAtLeast(0)
         val maxY = (dm.heightPixels - hudHeight).coerceAtLeast(0)
 
@@ -222,6 +277,88 @@ class BubbleService : Service() {
         params.y = params.y.coerceIn(0, maxY)
         snapToNearestEdge()
         updateQuickBallState()
+    }
+
+    private fun showStatusToast(message: String) {
+        if (PreferencesManager.isBubbleToastEnabled(this)) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun currentCollapsedSizePx(): Int =
+        computeBubbleSizePx(44, PreferencesManager.getBubbleSizePercent(this), resources.displayMetrics.density)
+
+    private fun currentExpandedFallbackWidthPx(): Int =
+        computeBubbleSizePx(134, PreferencesManager.getBubbleSizePercent(this), resources.displayMetrics.density)
+
+    private fun setViewSize(
+        view: View?,
+        sizePx: Int,
+        marginStartPx: Int? = null,
+        marginEndPx: Int? = null,
+        marginVerticalPx: Int? = null
+    ) {
+        val v = view ?: return
+        val lp = v.layoutParams ?: return
+        lp.width = sizePx
+        lp.height = sizePx
+        if (lp is ViewGroup.MarginLayoutParams) {
+            marginStartPx?.let { lp.marginStart = it }
+            marginEndPx?.let { lp.marginEnd = it }
+            marginVerticalPx?.let {
+                lp.topMargin = it
+                lp.bottomMargin = it
+            }
+        }
+        v.layoutParams = lp
+    }
+
+    private fun applyBubbleSize(sizePercent: Int, force: Boolean = false) {
+        val clamped = PreferencesManager.clampBubbleSizePercent(sizePercent)
+        if (!force && clamped == lastAppliedSizePercent) return
+        lastAppliedSizePercent = clamped
+
+        val dm = resources.displayMetrics
+        val px = { dp: Int -> computeBubbleSizePx(dp, clamped, dm.density) }
+
+        setViewSize(cardCollapsedBubble, px(44))
+        setViewSize(imgCollapsedOwl, px(30))
+
+        panelExpanded?.setPaddingRelative(px(4), px(3), px(6), px(3))
+
+        val m2 = px(2)
+        setViewSize(btnActionIsolate, px(40), marginStartPx = m2, marginEndPx = m2, marginVerticalPx = m2)
+        setViewSize(imgBubbleIcon, px(28))
+
+        setViewSize(btnActionDisrupt, px(36), marginStartPx = px(4), marginEndPx = m2, marginVerticalPx = 0)
+        setViewSize(imgActionDisrupt, px(20))
+
+        setViewSize(btnActionCollapse, px(36), marginStartPx = m2, marginEndPx = m2, marginVerticalPx = 0)
+        setViewSize(imgActionCollapse, px(20))
+
+        rootContainer?.requestLayout()
+
+        val params = windowParams
+        if (isAdded && params != null) {
+            val root = rootContainer
+            root?.measure(
+                View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST)
+            )
+            val newW = root?.measuredWidth?.takeIf { it > 0 }
+                ?: if (isExpanded) currentExpandedFallbackWidthPx() else currentCollapsedSizePx()
+            val newH = root?.measuredHeight?.takeIf { it > 0 } ?: currentCollapsedSizePx()
+            val marginEdge = (6 * dm.density).toInt()
+            val maxX = (dm.widthPixels - newW - marginEdge).coerceAtLeast(marginEdge)
+            val maxY = (dm.heightPixels - newH).coerceAtLeast(0)
+            params.x = if (isDockedRight) {
+                maxX
+            } else {
+                params.x.coerceIn(0, (dm.widthPixels - newW).coerceAtLeast(0))
+            }
+            params.y = params.y.coerceIn(0, maxY)
+            updateWindowViewLayout()
+        }
     }
 
     @SuppressLint("InflateParams")
@@ -268,10 +405,12 @@ class BubbleService : Service() {
             collapseBubble()
         }
 
+        applyBubbleSize(PreferencesManager.getBubbleSizePercent(this), force = true)
+
         val dm = resources.displayMetrics
         val marginEdge = (6 * dm.density).toInt()
         val initialY = (dm.heightPixels * 0.28f).toInt()
-        val collapsedWidth = (48 * dm.density).toInt()
+        val collapsedWidth = currentCollapsedSizePx()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -300,8 +439,9 @@ class BubbleService : Service() {
             override fun onDragMove(dx: Float, dy: Float) {
                 val p = windowParams ?: return
                 val metrics = resources.displayMetrics
-                val w = rootContainer?.width?.takeIf { it > 0 } ?: (48 * metrics.density).toInt()
-                val h = rootContainer?.height?.takeIf { it > 0 } ?: (48 * metrics.density).toInt()
+                val w = rootContainer?.width?.takeIf { it > 0 }
+                    ?: if (isExpanded) currentExpandedFallbackWidthPx() else currentCollapsedSizePx()
+                val h = rootContainer?.height?.takeIf { it > 0 } ?: currentCollapsedSizePx()
                 val maxX = (metrics.widthPixels - w).coerceAtLeast(0)
                 val maxY = (metrics.heightPixels - h).coerceAtLeast(0)
 
@@ -316,11 +456,7 @@ class BubbleService : Service() {
             }
 
             override fun onLongPressDismiss() {
-                Toast.makeText(
-                    this@BubbleService,
-                    "Đã tắt phím nổi và dừng VPN nền",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showStatusToast("Đã tắt phím nổi và dừng VPN nền")
                 PreferencesManager.setPopupEnabled(this@BubbleService, false)
                 removeQuickBall()
             }
@@ -345,7 +481,7 @@ class BubbleService : Service() {
             View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST)
         )
-        val expandedWidth = rootContainer?.measuredWidth ?: (140 * dm.density).toInt()
+        val expandedWidth = rootContainer?.measuredWidth ?: currentExpandedFallbackWidthPx()
         val marginEdge = (6 * dm.density).toInt()
         val maxX = (dm.widthPixels - expandedWidth - marginEdge).coerceAtLeast(marginEdge)
         if (params.x > maxX) {
@@ -373,9 +509,9 @@ class BubbleService : Service() {
         val params = windowParams ?: return
         val dm = resources.displayMetrics
         val currentWidth = if (isExpanded) {
-            rootContainer?.width?.takeIf { it > 0 } ?: (140 * dm.density).toInt()
+            rootContainer?.width?.takeIf { it > 0 } ?: currentExpandedFallbackWidthPx()
         } else {
-            (48 * dm.density).toInt()
+            currentCollapsedSizePx()
         }
         val marginEdge = (6 * dm.density).toInt()
         val maxX = (dm.widthPixels - currentWidth - marginEdge).coerceAtLeast(marginEdge)
@@ -386,15 +522,16 @@ class BubbleService : Service() {
         val targetX = if (isDockedRight) maxX else marginEdge
         imgActionCollapse?.rotation = if (isDockedRight) 0f else 180f
 
+        snapAnimator?.cancel()
         val startX = params.x
-        val animator = ValueAnimator.ofInt(startX, targetX).apply {
+        snapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
             duration = 200L
             addUpdateListener { animation ->
                 params.x = animation.animatedValue as Int
                 updateWindowViewLayout()
             }
+            start()
         }
-        animator.start()
     }
 
     private fun scheduleIdleFade() {
@@ -442,11 +579,7 @@ class BubbleService : Service() {
                     if (now - lastUnisolateConfirmTimestamp > 2500L || lastUnisolateConfirmPackage != targetPkg) {
                         lastUnisolateConfirmTimestamp = now
                         lastUnisolateConfirmPackage = targetPkg
-                        Toast.makeText(
-                            this,
-                            "Nhấn thêm lần nữa để tạm dừng cách ly",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        showStatusToast("Nhấn thêm lần nữa để tạm dừng cách ly")
                         return
                     }
                     lastUnisolateConfirmTimestamp = 0L
@@ -465,7 +598,7 @@ class BubbleService : Service() {
                 } else {
                     "Đã mở lại mạng cho $appLabel"
                 }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                showStatusToast(msg)
                 updateQuickBallState()
             } else {
                 Toast.makeText(
@@ -490,21 +623,17 @@ class BubbleService : Service() {
                 val now = System.currentTimeMillis()
                 if (now - lastUnisolateConfirmTimestamp > 2500L) {
                     lastUnisolateConfirmTimestamp = now
-                    Toast.makeText(
-                        this,
-                        "Nhấn thêm lần nữa để tạm dừng cách ly",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    showStatusToast("Nhấn thêm lần nữa để tạm dừng cách ly")
                     return
                 }
                 lastUnisolateConfirmTimestamp = 0L
                 PreferencesManager.setAllPackagesActive(this, false)
-                Toast.makeText(this, "Đã tạm dừng cách ly tất cả ứng dụng", Toast.LENGTH_SHORT).show()
+                showStatusToast("Đã tạm dừng cách ly tất cả ứng dụng")
             } else {
                 lastUnisolateConfirmTimestamp = 0L
                 PreferencesManager.setAllPackagesActive(this, true)
                 val updatedActiveCount = PreferencesManager.getActivePackages(this).size
-                Toast.makeText(this, "Đang cách ly mạng $updatedActiveCount ứng dụng đã chọn", Toast.LENGTH_SHORT).show()
+                showStatusToast("Đang cách ly mạng $updatedActiveCount ứng dụng đã chọn")
             }
         }
         updateQuickBallState()
@@ -604,7 +733,7 @@ class BubbleService : Service() {
                 } else {
                     "Đã làm gián đoạn mạng cho $targetText"
                 }
-                Toast.makeText(this@BubbleService, toastMsg, Toast.LENGTH_SHORT).show()
+                showStatusToast(toastMsg)
             } finally {
                 imgActionDisrupt?.animate()?.alpha(1.0f)?.scaleX(1.0f)?.scaleY(1.0f)?.setDuration(150L)?.start()
                 imgCollapsedOwl?.animate()?.alpha(1.0f)?.scaleX(1.0f)?.scaleY(1.0f)?.setDuration(150L)?.start()
@@ -630,11 +759,7 @@ class BubbleService : Service() {
                 PreferencesManager.setPackageActive(this, targetPkg, false)
                 hudPausedByUserSessionApp = targetPkg
                 val appLabel = getAppLabel(targetPkg)
-                Toast.makeText(
-                    this,
-                    "Đã tự động hủy cách ly cho $appLabel $reasonSuffix",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showStatusToast("Đã tự động hủy cách ly cho $appLabel $reasonSuffix")
                 updateQuickBallState()
             }
         } else {
@@ -647,7 +772,7 @@ class BubbleService : Service() {
                 } else {
                     "Đã tự động hủy cách ly cho các ứng dụng đã chọn $reasonSuffix"
                 }
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                showStatusToast(message)
                 updateQuickBallState()
             }
         }
@@ -734,8 +859,10 @@ class BubbleService : Service() {
 
         btnActionCollapse?.visibility = if (enabledActions.size > 1) View.VISIBLE else View.GONE
 
+        applyBubbleSize(PreferencesManager.getBubbleSizePercent(this))
         addOrUpdateWindow()
         scheduleIdleFade()
+        syncForegroundWatcher()
     }
 
     private fun addOrUpdateWindow() {
@@ -764,8 +891,11 @@ class BubbleService : Service() {
     }
 
     private fun removeQuickBall() {
+        watcherJob?.cancel()
+        watcherJob = null
+        snapAnimator?.cancel()
+        snapAnimator = null
         handler.removeCallbacks(idleFadeRunnable)
-        handler.removeCallbacks(foregroundStateWatcher)
         disruptFinishRunnable?.let { handler.removeCallbacks(it) }
         disruptFinishRunnable = null
         val view = rootContainer
@@ -779,8 +909,18 @@ class BubbleService : Service() {
     }
 
     override fun onDestroy() {
+        if (isScreenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenStateReceiver)
+            } catch (_: Exception) {
+            }
+            isScreenReceiverRegistered = false
+        }
+        watcherJob?.cancel()
+        watcherJob = null
+        snapAnimator?.cancel()
+        snapAnimator = null
         serviceScope.cancel()
-        handler.removeCallbacks(foregroundStateWatcher)
         handler.removeCallbacks(idleFadeRunnable)
         disruptFinishRunnable?.let { handler.removeCallbacks(it) }
         disruptFinishRunnable = null
@@ -789,6 +929,11 @@ class BubbleService : Service() {
     }
 
     companion object {
+        internal fun computeBubbleSizePx(baseDp: Int, sizePercent: Int, density: Float): Int {
+            val clamped = PreferencesManager.clampBubbleSizePercent(sizePercent)
+            return (baseDp * (clamped / 100f) * density).roundToInt().coerceAtLeast(1)
+        }
+
         fun shouldShowBubble(context: Context): Boolean {
             return PreferencesManager.isPopupEnabled(context) &&
                 PreferencesManager.isVpnPermissionGranted(context) &&
