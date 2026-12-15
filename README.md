@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Play_Protect-100%25_Compliant-success?style=for-the-badge&logo=googleplay" alt="Play Protect Safe" />
   <!-- VT-BADGE-START -->
 <a href="https://www.virustotal.com/gui/file/b635ea954a1d5a927d3e632f34d9b7fe25283e05ff3b1eab17225d13dd232277">
-  <img src="https://img.shields.io/badge/VirusTotal-Analysis%20Pending-orange?style=for-the-badge&logo=virustotal&logoColor=white" alt="VirusTotal Report" />
+  <img src="https://img.shields.io/badge/VirusTotal-Clean%200%2F73-brightgreen?style=for-the-badge&logo=virustotal&logoColor=white" alt="VirusTotal Report" />
 </a>
 <!-- VT-BADGE-END -->
   <a href="LICENSE">
@@ -129,7 +129,7 @@ OwlNetGuard được thiết kế theo hướng hoạt động cục bộ, khôn
 
 <!-- VT-START -->
 * **SHA-256**: `b635ea954a1d5a927d3e632f34d9b7fe25283e05ff3b1eab17225d13dd232277`
-* **VirusTotal**: [Analysis Pending](https://www.virustotal.com/gui/file/b635ea954a1d5a927d3e632f34d9b7fe25283e05ff3b1eab17225d13dd232277)
+* **VirusTotal**: [Clean (0/73 detections)](https://www.virustotal.com/gui/file/b635ea954a1d5a927d3e632f34d9b7fe25283e05ff3b1eab17225d13dd232277)
 <!-- VT-END -->
 
 * 🟢 **Google Play Protect**: Hỗ trợ các cơ chế bảo vệ và kiểm tra ứng dụng của Android.
