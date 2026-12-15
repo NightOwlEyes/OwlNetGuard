@@ -71,7 +71,7 @@ jobs:
           echo "sha256=$HASH" >> "$GITHUB_OUTPUT"
           echo "SHA-256: $HASH"
 
-      # 5. Tra cứu hoặc gửi APK lên VirusTotal
+      # 5. Tra cứu hoặc gửi APK lên VirusTotal (chờ kết quả tối đa ~4 phút)
       - name: Query VirusTotal
         id: vt
         env:
@@ -85,36 +85,39 @@ jobs:
             exit 1
           fi
 
-          HTTP_CODE=$(curl -sS \
-            -o vt-response.json \
-            -w "%{http_code}" \
-            -H "x-apikey: $VT_API_KEY" \
-            "https://www.virustotal.com/api/v3/files/$SHA256")
+          query_file() {
+            curl -sS \
+              -o vt-response.json \
+              -w "%{http_code}" \
+              -H "x-apikey: $VT_API_KEY" \
+              "https://www.virustotal.com/api/v3/files/$SHA256"
+          }
 
-          if [ "$HTTP_CODE" = "200" ]; then
-
-            STATS=$(jq -c '.data.attributes.last_analysis_stats // empty' vt-response.json)
-
-            if [ -n "$STATS" ] && [ "$STATS" != "null" ]; then
-              MALICIOUS=$(echo "$STATS" | jq -r '.malicious // 0')
-              TOTAL=$(echo "$STATS" | jq '[.[]] | add')
-
-              echo "status=completed" >> "$GITHUB_OUTPUT"
-              echo "malicious=$MALICIOUS" >> "$GITHUB_OUTPUT"
-              echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
-
-              echo "VirusTotal: $MALICIOUS detections / $TOTAL engines"
-
-            else
-              echo "status=pending" >> "$GITHUB_OUTPUT"
-              echo "malicious=unknown" >> "$GITHUB_OUTPUT"
-              echo "total=unknown" >> "$GITHUB_OUTPUT"
+          extract_completed_stats() {
+            local stats total malicious
+            stats=$(jq -c '.data.attributes.last_analysis_stats // empty' vt-response.json)
+            if [ -n "$stats" ] && [ "$stats" != "null" ]; then
+              total=$(echo "$stats" | jq '[.[]] | add // 0')
+              if [ "$total" -gt 0 ]; then
+                malicious=$(echo "$stats" | jq -r '.malicious // 0')
+                echo "status=completed" >> "$GITHUB_OUTPUT"
+                echo "malicious=$malicious" >> "$GITHUB_OUTPUT"
+                echo "total=$total" >> "$GITHUB_OUTPUT"
+                echo "VirusTotal: $malicious detections / $total engines"
+                return 0
+              fi
             fi
+            return 1
+          }
 
-          elif [ "$HTTP_CODE" = "404" ]; then
+          HTTP_CODE=$(query_file)
 
+          if [ "$HTTP_CODE" = "200" ] && extract_completed_stats; then
+            exit 0
+          fi
+
+          if [ "$HTTP_CODE" = "404" ]; then
             echo "File not found. Uploading APK..."
-
             UPLOAD_CODE=$(curl -sS \
               -o vt-upload.json \
               -w "%{http_code}" \
@@ -130,18 +133,27 @@ jobs:
             fi
 
             ANALYSIS_ID=$(jq -r '.data.id // empty' vt-upload.json)
-
-            echo "status=pending" >> "$GITHUB_OUTPUT"
-            echo "malicious=unknown" >> "$GITHUB_OUTPUT"
-            echo "total=unknown" >> "$GITHUB_OUTPUT"
-
             echo "Upload accepted. Analysis ID: $ANALYSIS_ID"
-
-          else
+          elif [ "$HTTP_CODE" != "200" ]; then
             echo "VirusTotal API error: HTTP $HTTP_CODE"
             cat vt-response.json
             exit 1
           fi
+
+          # Poll VirusTotal up to 4 minutes (16 * 15s) until analysis stats are ready
+          for attempt in $(seq 1 16); do
+            echo "Waiting for VirusTotal analysis ($attempt/16)..."
+            sleep 15
+            HTTP_CODE=$(query_file)
+            if [ "$HTTP_CODE" = "200" ] && extract_completed_stats; then
+              exit 0
+            fi
+          done
+
+          echo "Analysis still pending after timeout."
+          echo "status=pending" >> "$GITHUB_OUTPUT"
+          echo "malicious=unknown" >> "$GITHUB_OUTPUT"
+          echo "total=unknown" >> "$GITHUB_OUTPUT"
 
       # 6. Cập nhật badge và báo cáo trong README
       - name: Update README
